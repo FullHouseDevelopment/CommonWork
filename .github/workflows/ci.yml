@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_integration_tests:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,21 @@ jobs:
           node --test .github/actions/ci-impact/plan.test.js
           node --test .github/actions/ci-reuse/probe.test.js
 
+      - name: Set up .NET
+        uses: ./.github/actions/setup-dotnet
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Test shared release and deployment tooling
+        run: dotnet test tests/UnitTest/UnitTest.csproj --configuration Release
+      - name: Test package publication fixtures
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' || inputs.force_integration_tests == true }}
+        run: dotnet test tests/Integration/Integration.csproj --configuration Release
+      - name: Validate deployment scripts
+        run: |
+          for script in deploy/*.sh; do bash -n "$script"; done
+          if SSH_ORIGINAL_COMMAND='invalid' bash deploy/receive.sh FullHouse.Auth; then exit 1; fi
       - name: Validate workflow policy
         uses: ./.github/actions/workflow-policy
         with:

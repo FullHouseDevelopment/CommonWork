@@ -3,7 +3,7 @@ using FullHouse.Release;
 static string Env(string name) => Environment.GetEnvironmentVariable(name) ?? throw new InvalidOperationException($"Missing {name}");
 try
 {
-    var root = Path.GetFullPath(Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory());
+    var root = Path.GetFullPath(Environment.GetEnvironmentVariable("FULLHOUSE_RELEASE_ROOT") ?? Environment.GetEnvironmentVariable("GITHUB_WORKSPACE") ?? Directory.GetCurrentDirectory());
     switch (args)
     {
         case ["resolve", var tag]:
