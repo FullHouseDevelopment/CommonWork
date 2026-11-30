@@ -22,5 +22,10 @@
   "imagePrefix": "fullhouse-auth-keycloak",
   "backupPrefix": "fullhouse-auth-backup",
   "startMode": "keycloak",
-  "waitSeconds": 300
+  "waitSeconds": 300,
+  "network": "fullhouse-backend",
+  "portEnvironment": "AUTH_PORT",
+  "networkEnvironment": "AUTH_DB_NETWORK",
+  "originEnvironment": "AUTH_ORIGIN",
+  "databaseUser": "fullhouse_auth"
 }

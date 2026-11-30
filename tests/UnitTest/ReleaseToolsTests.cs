@@ -136,7 +136,7 @@ public sealed class ReleaseToolsTests(string service, string role)
         Task Push(string _) { pushes++; return Task.CompletedTask; }
         await ReleaseTools.EnsurePackage(package, _ => Task.FromResult<byte[]?>(bytes), Push);
         Assert.That(pushes, Is.Zero);
-        Assert.ThrowsAsync<InvalidOperationException>(async () => await ReleaseTools.EnsurePackage(package, _ => Task.FromResult<byte[]?>([0]), Push));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await ReleaseTools.EnsurePackage(package, _ => Task.FromResult<byte[]?>([0]), Push));
         var reads = 0;
         await ReleaseTools.EnsurePackage(package, _ => Task.FromResult<byte[]?>(++reads == 1 ? null : bytes), Push);
         Assert.That(pushes, Is.EqualTo(1));
@@ -189,7 +189,7 @@ public sealed class ReleaseToolsTests(string service, string role)
         };
         Task Publish() => ReleaseTools.Publish(temp.Path, temp.Path, Repo, Tag, Sha, Obj, "true", command,
             _ => throw new AssertionException("No package read expected"), _ => throw new AssertionException("No package push expected"));
-        if (draft || conflict) Assert.ThrowsAsync<InvalidOperationException>(async () => await Publish());
+        if (draft || conflict) await Assert.ThrowsAsync<InvalidOperationException>(async () => await Publish());
         else await Publish();
         Assert.That(writes, Is.Zero);
     }

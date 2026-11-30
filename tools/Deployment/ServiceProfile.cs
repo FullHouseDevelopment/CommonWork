@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 namespace FullHouse.Deployment;
 
 // Profiles are shipped with the reviewed helper, never read from release assets.
-public sealed record ServiceProfile(string Repository, string Role, string Database, string Driver, string? ServerProject)
+public sealed record ServiceProfile(string Repository, string Role, string Database, string DatabaseUser, string Driver, string? ServerProject)
 {
     public static ServiceProfile Load(string repo)
     {
@@ -17,6 +17,7 @@ public sealed record ServiceProfile(string Repository, string Role, string Datab
         if (profile is null || profile.Repository != repo ||
             !Regex.IsMatch(profile.Role ?? "", @"\A[a-z][a-z0-9_-]*\z") || profile.Role == "backup" ||
             !Regex.IsMatch(profile.Database ?? "", @"\A[a-z_][a-z0-9_]*\z") ||
+            !Regex.IsMatch(profile.DatabaseUser ?? "", @"\A[a-z_][a-z0-9_]*\z") ||
             profile.Driver is not ("jdbc" or "npgsql"))
             throw new InvalidDataException("Invalid service profile");
         return profile;

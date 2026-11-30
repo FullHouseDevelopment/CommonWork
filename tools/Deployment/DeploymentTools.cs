@@ -37,7 +37,7 @@ public static class DeploymentTools
         Require(Matches(host, "[A-Za-z0-9][A-Za-z0-9.-]*") &&
             Matches(port, "[1-9][0-9]{0,4}") && int.TryParse(port, out var number) && number <= 65535 &&
             database == profile.Database &&
-            Matches(user, "[A-Za-z_][A-Za-z0-9_]*") && Matches(password, "[0-9a-fA-F]{32,}") &&
+            user == profile.DatabaseUser && Matches(password, "[0-9a-fA-F]{32,}") &&
             (ssl is "require" or "disable"), "Unsupported database connection values");
         return profile.Driver == "jdbc"
             ? [$"jdbc:postgresql://{host}:{port}/{database}?sslmode={ssl}", user, password]

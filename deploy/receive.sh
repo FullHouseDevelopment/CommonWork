@@ -24,7 +24,15 @@ start_mode="$(value startMode)"
 wait_seconds="$(value waitSeconds)"
 image_prefix="$(value imagePrefix)"
 backup_prefix="$(value backupPrefix)"
-network=fullhouse-backend
+network="$(value network)"
+set_runtime_variable() {
+  local name="$1" contents="$2"
+  [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+  printf -v "$name" '%s' "$contents"
+  export "$name"
+}
+set_runtime_variable "$(value portEnvironment)" "$host_port"
+set_runtime_variable "$(value networkEnvironment)" "$network"
 [[ "$service" =~ ^[a-z][a-z0-9-]*$ && "$role" =~ ^[a-z][a-z0-9-]*$ ]]
 [[ "$start_mode" == keycloak || "$start_mode" == migrate ]]
 [[ "$health_kind" == oidc || "$health_kind" == status ]]
@@ -34,6 +42,7 @@ sha="${BASH_REMATCH[5]}"
 tag_object="${BASH_REMATCH[6]}"
 test -d "$root"
 test ! -L "$root"
+[[ "$(stat -c '%u:%a' "$root")" == 0:700 ]]
 secure_file() {
   test -f "$1"
   test ! -L "$1"
@@ -74,7 +83,7 @@ mkdir "$tmp/verified"
 assets="$tmp/verified"
 # Driver-specific runtime configuration comes from the same trusted DB file used for backup.
 if [[ "$start_mode" == keycloak ]]; then
-  export AUTH_ORIGIN="$public_url" AUTH_PORT="$host_port" AUTH_DB_NETWORK="$network"
+  set_runtime_variable "$(value originEnvironment)" "$public_url"
   if grep -Eiq '^[[:space:]]*(KC_DB_URL|KC_DB_USERNAME|KC_DB_PASSWORD|POSTGRES_PASSWORD)[[:space:]]*=' "$root/runtime.env"; then
     echo 'Move database credentials into database.env; duplicate configuration is forbidden.' >&2; exit 1
   fi
@@ -84,12 +93,16 @@ if [[ "$start_mode" == keycloak ]]; then
   export KC_DB_URL="${db_fields[0]}" KC_DB_USERNAME="${db_fields[1]}" KC_DB_PASSWORD="${db_fields[2]}"
   unset db_values db_fields
 else
-  export BILLING_PORT="$host_port" BILLING_DB_NETWORK="$network" BILLING_ENV_FILE="$root/runtime.env"
-  if grep -Eiq '^[[:space:]]*ConnectionStrings__Billing[[:space:]]*=' "$root/runtime.env"; then
+  connection_variable="$(value connectionEnvironment)"
+  issuer_variable="$(value issuerEnvironment)"
+  [[ "$connection_variable" =~ ^[A-Za-z_][A-Za-z0-9_]*$ && "$issuer_variable" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]
+  set_runtime_variable "$(value envFileEnvironment)" "$root/runtime.env"
+  if grep -Eiq "^[[:space:]]*$connection_variable[[:space:]]*=" "$root/runtime.env"; then
     echo 'Move database credentials into database.env; duplicate configuration is forbidden.' >&2; exit 1
   fi
-  ConnectionStrings__Billing="$("$helper" database-connection "$repo" "$root/database.env")"
-  export ConnectionStrings__Billing
+  connection="$("$helper" database-connection "$repo" "$root/database.env")"
+  set_runtime_variable "$connection_variable" "$connection"
+  unset connection
 fi
 assert_health() {
   if [[ "$health_kind" == oidc ]]; then
@@ -163,8 +176,8 @@ services:
     image: $image_prefix:$tag
     pull_policy: never
     environment:
-      Billing__Issuer: https://auth.full-house.dev/realms/fullhouse
-      ConnectionStrings__Billing: \${ConnectionStrings__Billing:?}
+      $issuer_variable: $(value issuer)
+      $connection_variable: \${$connection_variable:?}
     ports: !override
       - target: 8080
         published: "$host_port"

@@ -125,6 +125,7 @@ public sealed class DatabaseConnectionTests(string repo, string database, bool j
     [TestCase("PGHOST=172.30.240.1", "PGHOST=host?sslmode=disable")]
     [TestCase("PGPORT=5432", "PGPORT=65536")]
     [TestCase("PGDATABASE=", "PGDATABASE=wrong")]
+    [TestCase("PGUSER=", "PGUSER=wrong")]
     [TestCase("PGSSLMODE=require", "PGSSLMODE=prefer")]
     [TestCase("PGSSLMODE=require\n", "")]
     public void InvalidConnectionValues(string oldValue, string newValue) =>

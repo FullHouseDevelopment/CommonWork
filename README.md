@@ -177,3 +177,7 @@ required jobs because the base branch has no reuse policy yet.
 
 This intentionally does not include cross-PR, cross-branch, cross-repository,
 or release check reuse.
+
+## Service release and deployment
+
+See [shared service release and protected promotion](docs/service-deployment.md) for the reusable workflows, service profiles, image packaging and root-owned receiver installation contract.

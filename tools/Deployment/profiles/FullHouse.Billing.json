@@ -23,5 +23,13 @@
   "imagePrefix": "fullhouse-billing",
   "backupPrefix": "fullhouse-billing-backup",
   "startMode": "migrate",
-  "waitSeconds": 120
+  "waitSeconds": 120,
+  "network": "fullhouse-backend",
+  "portEnvironment": "BILLING_PORT",
+  "networkEnvironment": "BILLING_DB_NETWORK",
+  "connectionEnvironment": "ConnectionStrings__Billing",
+  "envFileEnvironment": "BILLING_ENV_FILE",
+  "issuerEnvironment": "Billing__Issuer",
+  "issuer": "https://auth.full-house.dev/realms/fullhouse",
+  "databaseUser": "fullhouse_billing"
 }
