@@ -56,7 +56,14 @@ jobs:
       - name: Validate deployment scripts
         run: |
           for script in deploy/*.sh; do bash -n "$script"; done
-          if SSH_ORIGINAL_COMMAND='invalid' bash deploy/receive.sh FullHouse.Auth; then exit 1; fi
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          cp deploy/receive.sh "$fixture/"
+          cp -r tools/Deployment/profiles "$fixture/"
+          for service in FullHouse.Auth FullHouse.Billing; do
+            if SSH_ORIGINAL_COMMAND='invalid' bash "$fixture/receive.sh" "$service" 2>"$fixture/error"; then exit 1; fi
+            grep -qx 'Invalid deployment request' "$fixture/error"
+          done
       - name: Validate workflow policy
         uses: ./.github/actions/workflow-policy
         with:

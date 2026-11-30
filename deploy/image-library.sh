@@ -28,7 +28,7 @@ release_pack_images() {
   local restore_database=release_restore_fixture
   local -a client=(--pull never --rm --network "$network" -e PGHOST="$db" -e PGUSER="$user" -e PGPASSWORD="$password" -e PGSSLMODE=disable)
   docker run "${client[@]}" -e PGDATABASE="$database" "$backup" createdb "$restore_database"
-  docker run "${client[@]}" -i -e PGDATABASE="$restore_database" "$backup" pg_restore --exit-on-error < "$dump"
+  docker run "${client[@]}" -i -e PGDATABASE="$restore_database" "$backup" pg_restore --dbname="$restore_database" --exit-on-error < "$dump"
   docker run "${client[@]}" -e PGDATABASE="$database" "$backup" dropdb "$restore_database"
   jq -n --arg tag "$tag" --arg role "$role" --arg id "$(docker image inspect --format '{{.Id}}' "$image")" \
     --arg backup "$(docker image inspect --format '{{.Id}}' "$backup")" \
