@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../tools/Release/Release.csproj" />
+    <ProjectReference Include="../../tools/Deployment/Deployment.csproj" />
+  </ItemGroup>
+</Project>

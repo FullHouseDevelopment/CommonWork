@@ -1,0 +1,27 @@
+{
+  "repository": "FullHouse.Billing",
+  "role": "billing",
+  "database": "fullhouse_billing",
+  "driver": "npgsql",
+  "service": "billing",
+  "project": "fullhouse-billing",
+  "hostPort": 8083,
+  "publicUrl": "https://billing.full-house.dev",
+  "healthPath": "/health",
+  "healthKind": "status",
+  "compose": "docker-compose.yml",
+  "networkKey": "billing-db",
+  "archivePaths": [
+    "Dockerfile",
+    "docker-compose.yml",
+    ".dockerignore",
+    ".env.example",
+    "src/FullHouse.Billing",
+    "README.md"
+  ],
+  "serverProject": "src/FullHouse.Billing/FullHouse.Billing.csproj",
+  "imagePrefix": "fullhouse-billing",
+  "backupPrefix": "fullhouse-billing-backup",
+  "startMode": "migrate",
+  "waitSeconds": 120
+}

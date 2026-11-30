@@ -1,0 +1,26 @@
+{
+  "repository": "FullHouse.Auth",
+  "role": "keycloak",
+  "database": "fullhouse_auth",
+  "driver": "jdbc",
+  "service": "auth",
+  "project": "fullhouse-auth",
+  "hostPort": 8082,
+  "publicUrl": "https://auth.full-house.dev",
+  "healthPath": "/realms/fullhouse/.well-known/openid-configuration",
+  "healthKind": "oidc",
+  "compose": "compose.production.yml",
+  "networkKey": "auth-db",
+  "archivePaths": [
+    "compose.production.yml",
+    "compose.bootstrap.yml",
+    "keycloak",
+    ".env.example",
+    "README.md"
+  ],
+  "serverProject": null,
+  "imagePrefix": "fullhouse-auth-keycloak",
+  "backupPrefix": "fullhouse-auth-backup",
+  "startMode": "keycloak",
+  "waitSeconds": 300
+}

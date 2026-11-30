@@ -1,0 +1,23 @@
+using FullHouse.Deployment;
+
+try
+{
+    switch (args)
+    {
+        case ["verify-bundle", var repo, var bundle, var destination, var tag, var sha, var tagObject]:
+            DeploymentTools.VerifyBundle(bundle, destination, repo, tag, sha, tagObject);
+            break;
+        case ["database-connection", var service, var path]:
+            // Consumed only by the trusted receiver via command substitution.
+            foreach (var line in DeploymentTools.DatabaseConnection(service, path)) Console.WriteLine(line);
+            break;
+        default:
+            throw new InvalidDataException("Invalid deployment helper arguments");
+    }
+    return 0;
+}
+catch (Exception)
+{
+    Console.Error.WriteLine("Deployment helper rejected the input.");
+    return 1;
+}
