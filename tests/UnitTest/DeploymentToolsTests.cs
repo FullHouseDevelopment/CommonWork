@@ -103,7 +103,7 @@ public sealed class DeploymentBundleTests(string repo, string role)
 [TestFixture("FullHouse.Auth", "fullhouse_auth", true), TestFixture("FullHouse.Billing", "fullhouse_billing", false), Category("UnitTest")]
 public sealed class DatabaseConnectionTests(string repo, string database, bool jdbc)
 {
-    private const string Repo = "FullHouse.Auth";
+    private string Repo => repo;
     private string Database => database;
     private string Values() => $"PGHOST=172.30.240.1\nPGPORT=5432\nPGDATABASE={Database}\nPGUSER={Database}\nPGPASSWORD={new string('a',64)}\nPGSSLMODE=require\n";
     private string[] Parse(string values)
