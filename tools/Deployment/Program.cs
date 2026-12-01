@@ -14,6 +14,9 @@ try
             ComposePolicy.Validate(ServiceProfile.Load(composeRepo), Console.In.ReadToEnd(), candidate, runtimeEnv, composeTag,
                 Environment.GetEnvironmentVariable);
             break;
+        case ["health", var selectedHealthRepo, var selectedTag, var selectedSha]:
+            ServiceProfile.Load(selectedHealthRepo).ValidateHealth(Console.In.ReadToEnd(), selectedTag, selectedSha);
+            break;
         case ["health", var healthRepo]:
             ServiceProfile.Load(healthRepo).ValidateHealth(Console.In.ReadToEnd());
             break;

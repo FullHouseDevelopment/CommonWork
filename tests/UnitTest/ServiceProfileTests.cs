@@ -49,6 +49,23 @@ public sealed class ServiceProfileTests(string repo)
     }
 
     [Test]
+    public void StatusHealthRequiresSelectedReleaseWhenRequested()
+    {
+        var profile = Profile;
+        if (profile.HealthKind == "oidc")
+        {
+            Assert.DoesNotThrow(() => profile.ValidateHealth("{\"issuer\":\"https://auth.full-house.dev/realms/fullhouse\",\"jwks_uri\":\"https://auth.full-house.dev/certs\"}", "v1.2.3", new string('a', 40)));
+            return;
+        }
+        var sha = new string('a', 40);
+        var json = System.Text.Json.JsonSerializer.Serialize(new { status = "ok", tag = "v1.2.3", commit = sha });
+        Assert.DoesNotThrow(() => profile.ValidateHealth(json, "v1.2.3", sha));
+        Assert.That(() => profile.ValidateHealth(json, "v1.2.4", sha), Throws.TypeOf<InvalidDataException>());
+        Assert.That(() => profile.ValidateHealth(json, "v1.2.3", new string('b', 40)), Throws.TypeOf<InvalidDataException>());
+        Assert.That(() => profile.ValidateHealth("{\"status\":\"ok\"}", "v1.2.3", sha), Throws.TypeOf<InvalidDataException>());
+    }
+
+    [Test]
     public void RejectsWrongHealthIdentity()
     {
         var profile = Profile;
