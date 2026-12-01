@@ -15,6 +15,10 @@ public static class ComposePolicy
             element.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.Ordinal).Count() == element.EnumerateObject().Count());
     private static bool Is(JsonElement element, string key, string value) =>
         element.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.String && property.GetString() == value;
+    private static bool NullOrAbsent(JsonElement element, string key) =>
+        !element.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Null;
+    private static bool EmptyObjectOrAbsent(JsonElement element, string key) =>
+        !element.TryGetProperty(key, out var value) || value.ValueKind == JsonValueKind.Object && !value.EnumerateObject().Any();
     private static bool IsTrue(JsonElement element, string key) =>
         element.TryGetProperty(key, out var property) && property.ValueKind == JsonValueKind.True;
     private static bool IsNumber(JsonElement element, string key, int expected) =>
@@ -37,7 +41,8 @@ public static class ComposePolicy
         Only(services, profile.Role);
         var service = services.GetProperty(profile.Role);
         Only(service, "image", "pull_policy", "command", "restart", "environment", "ports", "networks",
-            "healthcheck", "volumes", "env_file", "read_only", "tmpfs", "security_opt", "cap_drop");
+            "healthcheck", "volumes", "env_file", "read_only", "tmpfs", "security_opt", "cap_drop", "entrypoint");
+        Require(NullOrAbsent(service, "entrypoint"));
         Require(Is(service, "image", profile.ImagePrefix + ":" + tag) && Is(service, "pull_policy", "never"));
         var ports = service.GetProperty("ports");
         Require(ports.ValueKind == JsonValueKind.Array && ports.GetArrayLength() == 1);
@@ -54,8 +59,8 @@ public static class ComposePolicy
         var networks = root.GetProperty("networks");
         Only(networks, profile.NetworkKey);
         var network = networks.GetProperty(profile.NetworkKey);
-        Only(network, "name", "external");
-        Require(Is(network, "name", profile.Network) && IsTrue(network, "external"));
+        Only(network, "name", "external", "ipam");
+        Require(Is(network, "name", profile.Network) && IsTrue(network, "external") && EmptyObjectOrAbsent(network, "ipam"));
         var environment = service.GetProperty("environment");
         Require(environment.ValueKind == JsonValueKind.Object);
         void RequireRuntime(string name)
@@ -91,7 +96,7 @@ public static class ComposePolicy
             RequireRuntime(profile.ConnectionEnvironment!);
             Require(Is(environment, profile.IssuerEnvironment!, profile.Issuer!) &&
                 Is(environment, "ASPNETCORE_URLS", "http://+:8080"));
-            Require(!service.TryGetProperty("volumes", out _) && !service.TryGetProperty("command", out _) &&
+            Require(!service.TryGetProperty("volumes", out _) && NullOrAbsent(service, "command") &&
                 IsTrue(service, "read_only") && ExactStrings(service, "tmpfs", "/tmp") &&
                 ExactStrings(service, "security_opt", "no-new-privileges:true") && ExactStrings(service, "cap_drop", "ALL"));
             if (service.TryGetProperty("env_file", out var files))
