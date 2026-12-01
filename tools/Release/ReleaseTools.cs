@@ -213,7 +213,7 @@ public static class ReleaseTools
         {
             Require(!matches[0].GetProperty("draft").GetBoolean(), "Existing draft release requires explicit reconciliation");
             using var existing = new TemporaryDirectory();
-            Checked(command, root, "gh", "release", "download", tag, "--pattern", "*", "--dir", existing.Path);
+            Checked(command, root, "gh", "release", "download", tag, "--repo", repo, "--pattern", "*", "--dir", existing.Path);
             Require(Inventory(existing.Path) == Inventory(directory) && File.ReadAllText(Path.Combine(existing.Path, "SHA256SUMS")) == File.ReadAllText(Path.Combine(directory, "SHA256SUMS")), "Existing release conflicts with candidate");
             foreach (var package in packages)
                 await EnsurePackage(package, read, _ => throw new InvalidOperationException("Existing release has missing package"));
@@ -222,7 +222,7 @@ public static class ReleaseTools
         }
         foreach (var package in packages) await EnsurePackage(package, read, push);
         CheckTag();
-        Checked(command, root, ["gh", "release", "create", tag, "--verify-tag", "--generate-notes", "--title", tag, "--", ..Directory.GetFiles(directory).Order(StringComparer.Ordinal)]);
+        Checked(command, root, ["gh", "release", "create", tag, "--repo", repo, "--verify-tag", "--generate-notes", "--title", tag, "--", ..Directory.GetFiles(directory).Order(StringComparer.Ordinal)]);
     }
 
     public static async Task<byte[]?> ReadRemotePackage(string path, HttpClient http, string actor, string token)

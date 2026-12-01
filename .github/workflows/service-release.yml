@@ -12,9 +12,6 @@ on:
       service_only:
         type: boolean
         default: false
-      tooling_ref:
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -27,6 +24,7 @@ jobs:
   resolve:
     name: Resolve trusted tag
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     outputs:
       sha: ${{ steps.tag.outputs.sha }}
       version: ${{ steps.tag.outputs.version }}
@@ -36,7 +34,7 @@ jobs:
         run: test "$GITHUB_REF" = refs/heads/main
       - name: Require immutable tooling ref
         env:
-          TOOLING_REF: ${{ inputs.tooling_ref }}
+          TOOLING_REF: ${{ job.workflow_sha }}
         run: '[[ "$TOOLING_REF" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -46,8 +44,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: FullHouseDevelopment/CommonWork
-          ref: ${{ inputs.tooling_ref }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: shared
           persist-credentials: false
       - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
@@ -78,7 +76,7 @@ jobs:
     name: Validate selected service and shared tooling
     needs: [resolve, guard]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -87,8 +85,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: FullHouseDevelopment/CommonWork
-          ref: ${{ inputs.tooling_ref }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: shared
           persist-credentials: false
       - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
@@ -108,7 +106,7 @@ jobs:
     name: Stage exact-tag release artifacts
     needs: [resolve, validate]
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -118,8 +116,8 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: FullHouseDevelopment/CommonWork
-          ref: ${{ inputs.tooling_ref }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: shared
           persist-credentials: false
       - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
@@ -166,13 +164,14 @@ jobs:
           name: release-candidate
           path: ${{ runner.temp }}/release-candidate/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 3
 
   publish:
     if: ${{ !inputs.dry_run }}
     name: Publish verified artifacts
     needs: [resolve, stage]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     environment: release
     permissions:
       contents: write
@@ -180,8 +179,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: FullHouseDevelopment/CommonWork
-          ref: ${{ inputs.tooling_ref }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: shared
           persist-credentials: false
       - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972

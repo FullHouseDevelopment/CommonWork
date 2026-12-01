@@ -3,9 +3,6 @@ name: Shared service tooling validation
 on:
   workflow_call:
     inputs:
-      tooling_ref:
-        type: string
-        required: true
       heavy:
         type: boolean
         default: false
@@ -20,16 +17,16 @@ concurrency:
 jobs:
   tools:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - name: Require immutable tooling ref
         env:
-          TOOLING_REF: ${{ inputs.tooling_ref }}
+          TOOLING_REF: ${{ job.workflow_sha }}
         run: '[[ "$TOOLING_REF" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          repository: FullHouseDevelopment/CommonWork
-          ref: ${{ inputs.tooling_ref }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           persist-credentials: false
       - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
         with:
