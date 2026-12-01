@@ -25,6 +25,20 @@ If replacing an existing server, decide which data is authoritative and fence th
 
 ## 2. First OVH login and personal account
 
+### 2.1 OVH and workstation
+
+In OVHcloud Manager select Bare Metal Cloud → VPS → your new VPS. Verify the European region, image (the previous server used Ubuntu 26.04.1 LTS), public IPv4, initial username and authentication method. Locate the KVM/console and rescue controls before changing SSH. Reinstall only if you intend to destroy the existing data. On your Ubuntu workstation:
+
+~~~bash
+sudo apt update
+sudo apt install openssh-client git curl jq openssl age
+install -d -m 0700 ~/.ssh
+~~~
+
+Use the OVH initial password or matching private key as applicable. If the server expects a particular key, use ssh -i PATH_TO_KEY; do not copy private keys to the server. Verify the host fingerprint through the provider console before accepting it. If reusing an IP, inspect the old known_hosts entry using ssh-keygen -F VPS_IP; remove it with ssh-keygen -R VPS_IP only after independently confirming the replacement host fingerprint.
+
+### 2.2 Create personal access
+
 **Workstation:** obtain the IP and initial account from the OVH control panel. Verify the SSH host fingerprint using the provider console (on the VPS: sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub). Do not accept a changed key merely because a VPS was replaced.
 
 ~~~bash
@@ -73,7 +87,7 @@ sudo -v
 sudo id
 ~~~
 
-Confirm root via sudo. Optional workstation SSH config (chmod 600 ~/.ssh/config):
+Confirm root via sudo. On the workstation run nano ~/.ssh/config (preserve any existing entries) and chmod 600 ~/.ssh/config. Add this entry:
 
 ~~~sshconfig
 Host fullhouse-vps
@@ -83,7 +97,21 @@ Host fullhouse-vps
     IdentitiesOnly yes
 ~~~
 
+Test the alias with ssh fullhouse-vps in a new terminal. From now on use the personal account for VPS commands; keep the original session open until hardening is verified.
+
 ## 3. Patch and harden Ubuntu
+
+### 3.1 Hostname and system baseline
+
+Choose an internal hostname, for example fullhouse-services-01 (not the public Auth issuer):
+
+~~~bash
+hostnamectl
+sudo hostnamectl set-hostname fullhouse-services-01
+sudoedit /etc/hosts
+~~~
+
+If the 127.0.1.1 entry references the old hostname, change that entry to the selected name; retain localhost and other mappings. Check getent hosts "$(hostname)" and sudo -v. If cloud-init overrides the hostname at reboot, add preserve_hostname: true in /etc/cloud/cloud.cfg.d/99-fullhouse-hostname.cfg and verify after reboot. Inspect free -h, swapon --show and df -h; review capacity before adding swap or running concurrent services. The former 4 GB host had no swap; do not assume identical new-host sizing.
 
 **VPS, personal admin:**
 
@@ -97,9 +125,27 @@ sudo dpkg-reconfigure -plow unattended-upgrades
 systemctl list-timers 'apt-daily*'
 ~~~
 
-Reboot when required, but first verify the personal login works and provider console is accessible. Check clock synchronization and package update policy; third-party packages may require separate upgrade planning.
+Explicitly disable unattended automatic reboot, as in the previous VPS hardening policy:
 
-Configure SSH in /etc/ssh/sshd_config.d/00-fullhouse-hardening.conf via sudoedit:
+~~~bash
+printf 'Unattended-Upgrade::Automatic-Reboot "false";\n' | sudo tee /etc/apt/apt.conf.d/52fullhouse-unattended-upgrades >/dev/null
+sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer
+apt-config dump | grep -i 'Unattended-Upgrade::Automatic-Reboot'
+test ! -e /var/run/reboot-required || cat /var/run/reboot-required
+~~~
+
+When required run sudo reboot only after verifying the personal login and console; reconnect with ssh fullhouse-vps. Review third-party updates separately.
+
+### 3.2 SSH and provider account retirement
+
+Inspect the effective configuration and existing rules:
+
+~~~bash
+sudo grep -nE '^[[:space:]]*Include[[:space:]]' /etc/ssh/sshd_config
+sudo grep -nE '^[[:space:]]*(AllowUsers|AllowGroups|Match|PasswordAuthentication|PermitRootLogin|AuthorizedKeysFile)' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf
+~~~
+
+If absent, add Include /etc/ssh/sshd_config.d/*.conf near the beginning of the global sshd_config before any Match blocks using sudoedit. Review existing allowlists and Match blocks. Run sudoedit /etc/ssh/sshd_config.d/00-fullhouse-hardening.conf and enter:
 
 ~~~sshconfig
 PermitRootLogin no
@@ -107,6 +153,7 @@ PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitEmptyPasswords no
+AllowUsers yaref92
 ~~~
 
 OpenSSH uses the first obtained value for most options. Inspect other snippets and Match blocks (including cloud-init) and verify actual effective settings; do not assume the filename alone overrides them.
@@ -117,7 +164,18 @@ sudo sshd -T | grep -E '^(permitrootlogin|pubkeyauthentication|passwordauthentic
 sudo systemctl reload ssh
 ~~~
 
-Open another fresh personal SSH session and verify sudo again before disabling the provider account. To retire ubuntu without deleting its files, use sudo vipw only if needed for inspection, and set its shell to /usr/sbin/nologin with sudo usermod -s /usr/sbin/nologin ubuntu; lock its password with sudo passwd -l ubuntu. Remove its authorized keys and sudo grants after reviewing cloud-init/provider recovery implications. Password locking alone is not a public-key access revocation. Do not perform this on an account you still need. Keep a documented console recovery route.
+Verify a new personal login and sudo; test ssh ubuntu@VPS_IP and ssh root@VPS_IP from the workstation (both must fail). If no provider recovery workflow requires ubuntu, retire it without deleting its files:
+
+~~~bash
+id ubuntu
+sudo -l -U ubuntu
+sudo usermod -s /usr/sbin/nologin ubuntu
+sudo passwd -l ubuntu
+sudo gpasswd -d ubuntu sudo  # only if it belongs to sudo
+sudo -l -U ubuntu
+~~~
+
+Inspect /etc/sudoers.d for explicit cloud-init sudo grants and use sudo visudo -f ACTUAL_FILE to remove only the retired user's grant. Move its authorized_keys into root-only recovery storage if present and not required by provider recovery. Run sudo visudo -c. Do not close the original session until a second personal login is proven. Password locking alone does not revoke SSH key access. Later explicitly extend AllowUsers for the restricted deployment accounts in sections 8 and 10.
 
 ### Firewall
 
@@ -136,7 +194,19 @@ Use the actual SSH port instead of 22 if changed. Test SSH from a new session. D
 
 ## 4. Install Docker and the shared network
 
-Use the [official Ubuntu Docker Engine instructions](https://docs.docker.com/engine/install/ubuntu/). Confirm the Ubuntu release is supported. On a clean VPS (if conflicting packages already exist, review the upstream removal instructions before proceeding):
+The previous VPS used Ubuntu's native packages. Prefer this path if it supplies a supported Engine and Compose >= 2.24.4:
+
+~~~bash
+sudo apt update
+apt-cache policy docker.io docker-compose-v2
+sudo apt install docker.io docker-compose-v2
+sudo systemctl enable --now docker
+sudo docker version
+sudo docker compose version
+sudo docker run --rm hello-world
+~~~
+
+If successful and versions meet requirements, skip the alternative block. Otherwise use the [official Ubuntu Docker Engine instructions](https://docs.docker.com/engine/install/ubuntu/), reviewing conflicting package removal and release support. Do not mix the two package distributions. Alternative fresh-host path:
 
 ~~~bash
 sudo install -m 0755 -d /etc/apt/keyrings
@@ -170,7 +240,19 @@ sudo docker network inspect fullhouse-backend
 ip -br addr
 ~~~
 
-Record the Linux bridge interface corresponding to this Docker network. Verify the gateway is present before PostgreSQL binds to it. Do not change the subnet without coordinating service configuration and receiver constraints.
+Identify the actual Linux bridge:
+
+~~~bash
+NET_ID=$(sudo docker network inspect -f '{{.Id}}' fullhouse-backend)
+BRIDGE_IF=$(sudo docker network inspect -f '{{index .Options "com.docker.network.bridge.name"}}' fullhouse-backend)
+if [ -z "$BRIDGE_IF" ] || [ "$BRIDGE_IF" = '<no value>' ]; then
+    BRIDGE_IF="br-${NET_ID:0:12}"
+fi
+printf '%s\n' "$BRIDGE_IF"
+ip -4 addr show dev "$BRIDGE_IF"
+~~~
+
+Record the interface for section 5 and recompute it if a new shell is opened. Verify the gateway is present before PostgreSQL binds to it. Do not change the subnet without coordinating service configuration and receiver constraints.
 
 ## 5. Native PostgreSQL 18
 
@@ -191,7 +273,15 @@ If Ubuntu already supplies PostgreSQL 18, the PGDG setup is unnecessary. Verify 
 sudo -u postgres psql -X -c 'SHOW config_file;' -c 'SHOW hba_file;' -c 'SHOW ssl;' -c 'SHOW ssl_cert_file;' -c 'SHOW ssl_key_file;'
 ~~~
 
-In postgresql.conf (or a reviewed included config), set:
+For the standard 18/main cluster (adjust to the paths reported by SHOW), back up and edit the files explicitly:
+
+~~~bash
+sudo install -d -m 0700 /root/fullhouse-config-backup
+sudo cp -a /etc/postgresql/18/main/postgresql.conf /etc/postgresql/18/main/pg_hba.conf /root/fullhouse-config-backup/
+sudoedit /etc/postgresql/18/main/postgresql.conf
+~~~
+
+Replace existing active values rather than duplicating them. Set:
 
 ~~~ini
 listen_addresses = 'localhost,172.30.240.1'
@@ -201,7 +291,7 @@ password_encryption = 'scram-sha-256'
 
 Check that the configured server cert/key exist, are valid and readable by PostgreSQL with restricted key permissions. Ubuntu's default local certificate may be sufficient for the current require policy but does not authenticate the server to clients. Plan CA/verify-full as a separate reviewed change because the receiver currently supports require; do not claim mutual or verified TLS. Never set listen_addresses='*'.
 
-In pg_hba.conf, retain local peer admin access and narrow existing defaults. Place these rules before any broader matching rules; remove inappropriate broad network rules:
+Run sudoedit /etc/postgresql/18/main/pg_hba.conf (or the discovered path). Retain local peer admin access and narrow existing defaults. Place these rules before any broader matching rules; remove inappropriate broad network rules:
 
 ~~~text
 hostssl fullhouse_auth    fullhouse_auth    172.30.240.0/24 scram-sha-256
@@ -212,7 +302,8 @@ host    all               all              172.30.240.0/24 reject
 Add a UFW allow rule limited to the actual bridge interface, source subnet, gateway destination and TCP 5432 (replace BRIDGE_IF):
 
 ~~~bash
-sudo ufw allow in on BRIDGE_IF from 172.30.240.0/24 to 172.30.240.1 port 5432 proto tcp
+sudo ufw allow in on "$BRIDGE_IF" from 172.30.240.0/24 to 172.30.240.1 port 5432 proto tcp
+sudo ufw status numbered
 ~~~
 
 Ensure PostgreSQL starts after Docker creates the bridge following reboot. On a dedicated host using 18/main, use sudo systemctl edit postgresql@18-main.service and add:
@@ -254,57 +345,109 @@ Do not put passwords in SQL command arguments, shell history or Git. For replace
 sudo docker run --rm -it --network fullhouse-backend postgres:18.7 psql 'host=172.30.240.1 port=5432 dbname=fullhouse_auth user=fullhouse_auth sslmode=require' -W -c 'SELECT current_user, current_database(), ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();'
 ~~~
 
-Repeat for Billing. Cross-database access must fail, non-TLS connections must fail, and public access must fail. Reboot and repeat network/listener checks before deploying. These checks are not a substitute for full restore rehearsal.
+Repeat the actual tests (enter the relevant password):
+
+~~~bash
+sudo docker run --rm -it --network fullhouse-backend postgres:18.7 psql 'host=172.30.240.1 port=5432 dbname=fullhouse_billing user=fullhouse_billing sslmode=require' -W -c 'SELECT current_user, current_database(), ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();'
+# Expected rejection
+sudo docker run --rm -it --network fullhouse-backend postgres:18.7 psql 'host=172.30.240.1 port=5432 dbname=fullhouse_billing user=fullhouse_auth sslmode=require' -W -c 'SELECT 1;'
+sudo docker run --rm -it --network fullhouse-backend postgres:18.7 psql 'host=172.30.240.1 port=5432 dbname=fullhouse_auth user=fullhouse_billing sslmode=require' -W -c 'SELECT 1;'
+sudo docker run --rm -it --network fullhouse-backend postgres:18.7 psql 'host=172.30.240.1 port=5432 dbname=fullhouse_auth user=fullhouse_auth sslmode=disable' -W -c 'SELECT 1;'
+~~~
+
+From workstation run nc -vz -w 5 VPS_IP 5432 (install netcat-openbsd if necessary); public access must fail. Repeat for public IPv6 if assigned. Reboot and repeat network/listener checks before deploying. These checks are not a substitute for full restore rehearsal.
 
 ## 6. Cloudflare Tunnel and ingress
 
-Use the existing Cloudflare zone for full-house.dev. In Zero Trust, find company-tunnel and determine whether it is remotely or locally managed; do not create duplicate DNS records or leave old and new connectors serving different databases. For a new or remotely managed tunnel, use [Cloudflare's setup guide](https://developers.cloudflare.com/tunnel/get-started/) and install cloudflared from its official signed package repository (or the dashboard's supported Ubuntu package instructions). Confirm the package and version.
+The former server used company-tunnel.service, /usr/local/bin/cloudflared, and /etc/company-infrastructure/cloudflared-token. Preserve the service identity and credential location. A package installation may instead use /usr/bin/cloudflared. Do not leave two connectors serving different databases.
 
-For a remotely managed tunnel, retrieve the token through the dashboard on a trusted computer. Store it in a root-only file using sudoedit, not shell history:
+### 6.1 Install on VPS
+
+Inspect command -v cloudflared and systemctl list-unit-files for existing services first. Fresh host:
 
 ~~~bash
-sudo install -d -o root -g root -m 0700 /etc/cloudflared
-sudo install -o root -g root -m 0600 /dev/null /etc/cloudflared/tunnel.token
-sudoedit /etc/cloudflared/tunnel.token
+sudo install -d -m 0755 /usr/share/keyrings
+sudo curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
+sudo chmod 0644 /usr/share/keyrings/cloudflare-main.gpg
+echo 'deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main' | sudo tee /etc/apt/sources.list.d/cloudflared.list
+sudo apt update
+sudo apt install cloudflared
 command -v cloudflared
+cloudflared --version
+cloudflared tunnel run --help | grep token-file
 ~~~
 
-The install command initializes an empty file; do not rerun it on a configured host. Use a single root-owned systemd service. If a vendor-generated cloudflared service already exists, inspect and deliberately adapt it rather than create a second one. Example for a fresh remotely managed connector at /usr/bin/cloudflared (confirm the binary path and token-file support first):
+### 6.2 Get the tunnel credential (browser)
+
+1. Sign in to https://one.dash.cloudflare.com/ and choose the Full House account.
+2. Open Networking → Tunnels (older UI: Networks → Connectors → Cloudflare Tunnels).
+3. Select company-tunnel; confirm it is remotely managed. Open connector setup/add replica. If it does not exist, create a Cloudflared tunnel named company-tunnel.
+4. Choose Linux/Debian, copy only the token from the installation command into the protected file below. Do not execute the token-bearing command in shell history. For a lost/compromised server rotate the token and revoke old connectors; coordinate intentional replicas.
+5. If locally managed, stop this branch and recover the existing config and credentials following the [local tunnel guide](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/as-a-service/linux/); do not implicitly change management mode.
+
+### 6.3 Install company-tunnel.service (VPS)
+
+~~~bash
+sudo install -d -o root -g root -m 0700 /etc/company-infrastructure
+sudo test -e /etc/company-infrastructure/cloudflared-token || sudo install -o root -g root -m 0600 /dev/null /etc/company-infrastructure/cloudflared-token
+sudoedit /etc/company-infrastructure/cloudflared-token
+getent passwd cloudflared || sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin cloudflared
+sudoedit /etc/systemd/system/company-tunnel.service
+~~~
+
+Paste the token as a single line in the first file. For the service unit enter the following (adjust ExecStart binary path to command -v output; do not create a second unit if one exists):
 
 ~~~ini
-# /etc/systemd/system/cloudflared.service
 [Unit]
-Description=Full House Cloudflare Tunnel
+Description=Full House company tunnel
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run --token-file /etc/cloudflared/tunnel.token
+User=cloudflared
+Group=cloudflared
+LoadCredential=cloudflared-token:/etc/company-infrastructure/cloudflared-token
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run --token-file ${CREDENTIALS_DIRECTORY}/cloudflared-token
 Restart=on-failure
 RestartSec=5s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
 
 [Install]
 WantedBy=multi-user.target
 ~~~
 
 ~~~bash
+sudo chmod 0644 /etc/systemd/system/company-tunnel.service
+sudo systemd-analyze verify /etc/systemd/system/company-tunnel.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now cloudflared
-sudo systemctl status cloudflared --no-pager
+sudo systemctl enable --now company-tunnel.service
+sudo systemctl status company-tunnel.service --no-pager
+sudo journalctl -u company-tunnel.service -n 30 --no-pager
 ~~~
 
-See [token-file documentation](https://developers.cloudflare.com/tunnel/reference/run-parameters/). For a locally managed tunnel, use the existing credentials JSON and ingress config, following [Cloudflare's local tunnel service guide](https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/as-a-service/linux/); do not convert modes implicitly. Protect/rotate credentials on a lost host. Outbound tunnel connectivity (including TCP/UDP 7844 as applicable) must work.
+Verify healthy connector in dashboard; check outbound TCP/UDP 7844 if not connected. Do not share unredacted logs.
 
-Configure public hostnames:
+### 6.4 Add public routes (browser)
+
+Networking → Tunnels → company-tunnel → Routes → Add route → Published application (older UI: Public hostnames). For each entry select its subdomain, full-house.dev domain, HTTP type and loopback destination, then save.
 
 | Hostname | Origin |
 | --- | --- |
 | auth.full-house.dev | http://127.0.0.1:8082 |
 | billing.full-house.dev | http://127.0.0.1:8083 |
-| Existing APT hostname (confirm from package docs) | http://127.0.0.1:8081 |
+| apt.full-house.dev | http://127.0.0.1:8081 |
 
-Do not point canonical DNS at an unprotected origin. Protect Auth /admin and /admin/* with Cloudflare Access (authorized operator identities and MFA) or a separately reviewed administrative ingress. Check path matching, including encoded paths, trailing slashes and browser access to required resources. Leave normal OIDC discovery, login, account console and Billing's Stripe webhook reachable without interactive Access challenges. Ensure forwarding supplies canonical HTTPS scheme/host/port and does not trust attacker-supplied forwarded headers. Determine the actual source address seen by Keycloak; configure only that address in PROXY_TRUSTED_ADDRESSES. Check public access from outside the VPS, including anonymous denial for admin. A tunnel can be healthy while origins are absent; 502 before startup is not a successful application test.
+Verify DNS points to the intended tunnel; no old direct origin or duplicate conflicting record. 502 before origin startup is expected, not application acceptance.
+
+### 6.5 Admin access and proxy verification
+
+Zero Trust → Access → Applications → Add application → Self-hosted. Configure a path-scoped application for auth.full-house.dev/admin and descendants (cover /admin, /admin/ and deeper paths according to dashboard path rules). Add an Allow policy limited to named administrators or approved identity-provider group, require MFA at the IdP; deny others. Do not add catch-all bypass. Test anonymous denial, authorized admin access, encoded paths and normal OIDC /realms/ and /resources/ access. Keep Billing webhook/API free from interactive Access challenges.
+
+Before deploying Auth, verify actual proxy source and forwarded scheme/host/port with a disposable reviewed HTTP diagnostic container attached to fullhouse-backend, bound only to 127.0.0.1:8082. Send local and tunnel requests including forged forwarded headers; inspect source and headers without logging credentials. Remove the diagnostic before starting Auth. The gateway IP is a candidate, not proof. If forwarded header trust or admin restrictions cannot be demonstrated, stop before exposing Auth. See [official package repository](https://pkg.cloudflare.com/) and [tunnel setup](https://developers.cloudflare.com/tunnel/get-started/).
 
 ## 7. Backup and recovery foundation
 
@@ -391,7 +534,58 @@ dotnet publish tools/Deployment/Deployment.csproj -c Release -r linux-x64 --self
 install -m 0755 deploy/receive.sh artifacts/deployment-helper/receive.sh
 ~~~
 
-Use a clean output directory for each build; transfer the entire published directory (including profiles) and the service's own deploy/receive.sh wrapper from reviewed main through the personal SSH channel. Generate/verify checksums on the workstation and VPS before install. For example, package the helper with tar, checksum the archive, transfer both, verify against the workstation digest, extract as the personal user to a private temp directory. Inspect the contents before installing root-owned, nonwritable by nonroot, under /usr/local/libexec/fullhouse-auth-deployment or /usr/local/libexec/fullhouse-billing-deployment. Preserve executable modes for FullHouse.Deployment and receive.sh. Install the consumer wrapper separately as /usr/local/sbin/fullhouse-auth-deploy or /usr/local/sbin/fullhouse-billing-deploy with root:root 0755. Do not install a privileged helper from a release archive.
+### Exact workstation checkout, build and transfer
+
+The short build above illustrates the protocol; use the following complete sequence instead. Verify .NET 10 SDK using dotnet --list-sdks; authenticate Git to the repositories on the workstation only.
+
+~~~bash
+umask 077
+mkdir -p ~/fullhouse-vps-provisioning
+cd ~/fullhouse-vps-provisioning
+git clone https://github.com/FullHouseDevelopment/CommonWork.git
+git clone https://github.com/FullHouseDevelopment/FullHouse.Auth.git
+git clone https://github.com/FullHouseDevelopment/FullHouse.Billing.git
+svc=auth
+repo=FullHouse.Auth
+git -C "$repo" fetch origin main
+git -C "$repo" show origin/main:.github/workflows/release.yml
+git -C "$repo" show origin/main:.github/workflows/deploy.yml
+~~~
+
+If workflows are missing, complete the reviewed promotion first. Copy their identical reviewed CommonWork SHA. Repeat the following with svc=billing and repo=FullHouse.Billing and its own pin, in a new empty staging directory.
+
+~~~bash
+COMMONWORK_SHA=REPLACE_WITH_REVIEWED_SHA
+stage="$HOME/fullhouse-vps-provisioning/stage-$svc"
+mkdir -m 700 "$stage"
+cd "$HOME/fullhouse-vps-provisioning/CommonWork"
+git fetch origin
+git checkout --detach "$COMMONWORK_SHA"
+dotnet publish tools/Deployment/Deployment.csproj -c Release -r linux-x64 --self-contained true -o "$stage/helper"
+install -m 0755 deploy/receive.sh "$stage/helper/receive.sh"
+git -C "../$repo" show origin/main:deploy/receive.sh > "$stage/service-receive.sh"
+chmod 0755 "$stage/service-receive.sh"
+test -x "$stage/helper/FullHouse.Deployment"
+ls "$stage/helper/profiles"
+cd "$stage"
+tar -czf "receiver-$svc.tar.gz" helper service-receive.sh
+sha256sum "receiver-$svc.tar.gz" > "receiver-$svc.sha256"
+cat "receiver-$svc.sha256"
+ssh fullhouse-vps "umask 077; mkdir -p ~/receiver-$svc"
+scp "receiver-$svc.tar.gz" "receiver-$svc.sha256" "fullhouse-vps:receiver-$svc/"
+~~~
+
+On VPS:
+
+~~~bash
+svc=auth
+cd "$HOME/receiver-$svc"
+sha256sum -c "receiver-$svc.sha256"
+sha256sum "receiver-$svc.tar.gz"
+tar -tzf "receiver-$svc.tar.gz"
+~~~
+
+Compare digest independently against workstation and inspect archive entries. Only then mkdir -m 700 extracted and tar -xzf "receiver-$svc.tar.gz" -C extracted. Install using next block. Never install a privileged helper from an incoming release.
 
 Example VPS initial install after verified extraction (repeat with svc=billing and its own matching helper/wrapper):
 
@@ -399,11 +593,12 @@ Example VPS initial install after verified extraction (repeat with svc=billing a
 svc=auth
 sudo install -d -o root -g root -m 0700 "/srv/fullhouse/$svc"
 sudo install -d -o root -g root -m 0755 "/usr/local/libexec/fullhouse-$svc-deployment"
-sudo cp -a VERIFIED_HELPER_DIRECTORY/. "/usr/local/libexec/fullhouse-$svc-deployment/"
+cd "$HOME/receiver-$svc/extracted"
+sudo cp -a helper/. "/usr/local/libexec/fullhouse-$svc-deployment/"
 sudo chown -R root:root "/usr/local/libexec/fullhouse-$svc-deployment"
 sudo chmod -R go-w "/usr/local/libexec/fullhouse-$svc-deployment"
 sudo chmod 0755 "/usr/local/libexec/fullhouse-$svc-deployment/FullHouse.Deployment" "/usr/local/libexec/fullhouse-$svc-deployment/receive.sh"
-sudo install -o root -g root -m 0755 VERIFIED_SERVICE_WRAPPER "/usr/local/sbin/fullhouse-$svc-deploy"
+sudo install -o root -g root -m 0755 service-receive.sh "/usr/local/sbin/fullhouse-$svc-deploy"
 ~~~
 
 For upgrades, disable deployments first, ensure no receiver is active, retain the old installation and replace the whole directory from a clean build instead of overlaying stale files.
@@ -430,7 +625,19 @@ ssh-keygen -t ed25519 -N '' -f auth-deploy
 ssh-keygen -t ed25519 -N '' -f billing-deploy
 ~~~
 
-On the VPS, edit each respective authorized_keys with sudoedit. One line each (replace public key placeholder with the complete matching public key):
+Workstation: scp auth-deploy.pub billing-deploy.pub fullhouse-vps:~/
+
+VPS (new authorized_keys files only):
+
+~~~bash
+for svc in auth billing; do
+    account="fullhouse-$svc-deploy"
+    { printf 'restrict,command="sudo -n /usr/local/sbin/fullhouse-%s-deploy" ' "$svc"; cat "$HOME/$svc-deploy.pub"; } | sudo tee "/home/$account/.ssh/authorized_keys" >/dev/null
+    sudo chmod 0644 "/home/$account/.ssh/authorized_keys"
+done
+~~~
+
+Expected format (matching public key on each line):
 
 ~~~text
 restrict,command="sudo -n /usr/local/sbin/fullhouse-auth-deploy" ssh-ed25519 AUTH_PUBLIC_KEY
@@ -459,7 +666,22 @@ namei -l /home/fullhouse-auth-deploy/.ssh/authorized_keys
 namei -l /home/fullhouse-billing-deploy/.ssh/authorized_keys
 ~~~
 
-**Gate:** From workstation use each dedicated key and pinned known_hosts file with StrictHostKeyChecking=yes; requests for id, an interactive shell and port forwarding must be rejected by receiver/SSH and not execute. Test cross-service keys and arbitrary sudo commands are denied; rehearse a valid signed bundle on a disposable host before production. Do not stream a real release until ready. Rootful Docker/approved release images remain privileged; receiver checks are not full sandboxing.
+Extend the original SSH AllowUsers line with sudoedit /etc/ssh/sshd_config.d/00-fullhouse-hardening.conf (replace, do not duplicate):
+
+~~~sshconfig
+AllowUsers yaref92 fullhouse-auth-deploy fullhouse-billing-deploy
+~~~
+
+Run sudo sshd -t, sudo sshd -T, sudo systemctl reload ssh. Verify a fresh personal login before closing the original session.
+
+**Gate:** after generating vps-known_hosts in section 9, test from workstation (use actual IP and -p if nondefault):
+
+~~~bash
+ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=./vps-known_hosts -i ./auth-deploy fullhouse-auth-deploy@VPS_IP id
+ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=./vps-known_hosts -i ./auth-deploy fullhouse-billing-deploy@VPS_IP id
+~~~
+
+First request must reach the forced receiver and reject id, not execute it; second must reject authentication. Repeat inversely for Billing, test a PTY and forwarding request (must not be granted). Test cross-service keys and arbitrary sudo commands are denied; rehearse a valid signed bundle on a disposable host before production. Do not stream a real release until ready. Rootful Docker/approved release images remain privileged; receiver checks are not full sandboxing.
 
 ## 9. GitHub environments and release signing
 
@@ -475,7 +697,38 @@ done
 
 Private signing PEM belongs only in the protected release environment (and approved secure recovery custody); never transfer it to the VPS or commit it. Install the independently verified public PEM on the VPS at /srv/fullhouse/auth/release-signing.pub.pem and /srv/fullhouse/billing/release-signing.pub.pem, root:root 0600.
 
-Open Settings -> Environments in each service repository and configure:
+Transfer public signing keys only (workstation):
+
+~~~bash
+scp auth-signing.pub.pem billing-signing.pub.pem fullhouse-vps:~/
+sha256sum auth-signing.pub.pem billing-signing.pub.pem
+~~~
+
+VPS:
+
+~~~bash
+for svc in auth billing; do
+    sudo install -o root -g root -m 0600 "$HOME/$svc-signing.pub.pem" "/srv/fullhouse/$svc/release-signing.pub.pem"
+    sudo sha256sum "/srv/fullhouse/$svc/release-signing.pub.pem"
+done
+sudo ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+~~~
+
+Compare checksums independently. Verify host fingerprint from OVH console and construct known_hosts on workstation:
+
+~~~bash
+scp fullhouse-vps:/etc/ssh/ssh_host_ed25519_key.pub ./vps-host-ed25519.pub
+SSH_HOST=REPLACE_WITH_ACTUAL_VPS_IP_OR_DIRECT_DNS
+SSH_PORT=22
+host="$SSH_HOST"
+if [ "$SSH_PORT" != 22 ]; then host="[$SSH_HOST]:$SSH_PORT"; fi
+printf '%s %s\n' "$host" "$(awk '{print $1, $2}' ./vps-host-ed25519.pub)" > ./vps-known_hosts
+ssh-keygen -lf ./vps-known_hosts
+~~~
+
+Compare fingerprint to console; perform restricted SSH tests in section 8.
+
+In browser open each repository → Settings → Environments → New environment. Create release and production. Under deployment branches and tags choose Selected branches and tags and add branch main (these workflows dispatch from main). Configure required reviewers and self-review prevention where supported. Save. Use Add environment secret or Add environment variable in the matching environment, not repository-wide settings:
 
 | Environment | Type | Name | Value |
 | --- | --- | --- | --- |
@@ -489,13 +742,87 @@ Open Settings -> Environments in each service repository and configure:
 
 Require trusted reviewers on both environments, restrict execution to main, prevent self-review where available, and confirm the GitHub plan supports these protections. Do not silently weaken controls if unsupported. Verify the host key from provider console, construct known_hosts for the exact SSH host and port (nonstandard port uses [host]:port), and test independently. Never accept a deployment-time ssh-keyscan without out-of-band verification.
 
-## 10. APT service
+## 10. APT service (AutoDev)
 
-Port 8081 is reserved by the Auth and Billing contracts. Preserve the established APT hostname, signing keys, package repository data, client trust and existing publication/deployment procedure. APT is not a dependency for deploying the self-contained Auth/Billing receivers. No verified APT repository or installation guide was available while writing this runbook; do not invent a new service, domain or regenerate signing keys. Restore or configure the APT origin only after locating the authoritative APT runbook; verify signed metadata and an apt update from a disposable client. This may be completed separately.
+Authoritative existing runbooks recovered from AutoDev: [APT CI provisioning](https://github.com/FullHouseDevelopment/AutoDev/blob/8f755207e6a668dcd4a8e746bc77a47e165db800/docs/apt-ci-provisioning.md), [APT CI publication](https://github.com/FullHouseDevelopment/AutoDev/blob/8f755207e6a668dcd4a8e746bc77a47e165db800/docs/apt-ci-publication.md), and [APT infrastructure](https://github.com/FullHouseDevelopment/AutoDev/blob/8f755207e6a668dcd4a8e746bc77a47e165db800/docs/apt-publishing-infrastructure.md). Check the actual approved publication revision before deploying. Do not confuse old manual archive with newer probe/migration protocol.
+
+Previous configuration: apt.full-house.dev → company-tunnel → Nginx 127.0.0.1:8081; root /srv/company-apt/current, separate authenticated /stable/ and /snapshot/, unmatched paths 404. Both InRelease paths returned 401 without credentials.
+
+1. Recover trusted public keyrings, archive generations and per-Box credentials from secure storage. Do not regenerate signing keys blindly. If establishing a genuinely new feed, follow the APT provisioning guide's distinct stable/snapshot signing-subkey and SSH key generation.
+2. On VPS run sudo apt install nginx apache2-utils apt-utils gpgv gzip. For a fresh host remove only the packaged default site symlink if present: sudo unlink /etc/nginx/sites-enabled/default. Preserve other sites. Default Nginx may temporarily bind port 80; keep UFW deny in place.
+3. Follow APT CI provisioning in order: build reviewed publisher on workstation, provision apt-publisher/apt-web, workspace, public keyrings, suite configs and forced commands, probe and migration gates. Only after its restricted sshd configuration is installed, add apt-publisher to the existing AllowUsers line (preserve personal and Auth/Billing accounts), validate sshd -t, reload and test new personal login. No sudo or Docker access for apt-publisher. Never point Nginx at the probe.
+4. Restore protected reader credential files or provision distinct files in a dedicated readable directory. Example fresh layout (verify www-data is actual worker group):
+
+~~~bash
+sudo install -d -o root -g www-data -m 0750 /etc/company-apt-readers
+sudo htpasswd -cB /etc/company-apt-readers/stable.htpasswd REPLACE_WITH_BOX_READER_LOGIN
+sudo htpasswd -cB /etc/company-apt-readers/snapshot.htpasswd REPLACE_WITH_AUTHORIZED_SNAPSHOT_READER_LOGIN
+sudo chown root:www-data /etc/company-apt-readers/*.htpasswd
+sudo chmod 0640 /etc/company-apt-readers/*.htpasswd
+~~~
+
+Use -c only for first creation; omit it for additional readers or rotation. Enter passwords interactively. Nginx must have read/search access to activated archive only, not incoming, signing keys or workspace; follow the APT guide's apt-web group procedure. The separate reader directory above is a proposed fresh-host layout, not a recovered existing credential path.
+
+5. After a valid signed archive has been restored/activated using the APT procedure, run sudoedit /etc/nginx/sites-available/company-apt. Example for new reader layout:
+
+~~~nginx
+server {
+    listen 127.0.0.1:8081;
+    server_name apt.full-house.dev;
+    root /srv/company-apt/current;
+    autoindex off;
+    location /stable/ {
+        auth_basic "Full House stable";
+        auth_basic_user_file /etc/company-apt-readers/stable.htpasswd;
+        try_files $uri =404;
+    }
+    location /snapshot/ {
+        auth_basic "Full House snapshot";
+        auth_basic_user_file /etc/company-apt-readers/snapshot.htpasswd;
+        try_files $uri =404;
+    }
+    location / { return 404; }
+}
+~~~
+
+~~~bash
+sudo ln -s /etc/nginx/sites-available/company-apt /etc/nginx/sites-enabled/company-apt
+sudo nginx -t
+sudo systemctl enable --now nginx
+sudo systemctl reload nginx
+sudo ss -lntp | grep ':8081'
+~~~
+
+Create symlink only if absent. Check no unintended 80/443 listener. Set tunnel route as section 6. Test local and public access:
+
+~~~bash
+for suite in stable snapshot; do
+    curl -sS -o /dev/null -w '%{http_code}\n' "https://apt.full-house.dev/$suite/dists/$suite/InRelease"
+    curl -sS -o /dev/null -w '%{http_code}\n' -H 'Host: apt.full-house.dev' "http://127.0.0.1:8081/$suite/dists/$suite/InRelease"
+done
+curl -fsS -u REPLACE_WITH_STABLE_READER_LOGIN https://apt.full-house.dev/stable/dists/stable/InRelease -o /tmp/fullhouse-stable.InRelease
+~~~
+
+Anonymous checks must return 401; authorized request must return 200 and gpgv with independently trusted stable keyring must succeed. Test wrong/revoked credentials, snapshot permissions, pool/by-hash paths, apt update and paired exact-version installation on an isolated Box per AutoDev runbook. Do not disable signature checks or enable publication before probe/migration acceptance.
 
 ## 11. Auth production configuration
 
-Create the files with sudo install -o root -g root -m 0600 /dev/null PATH on a fresh host only, then sudoedit PATH. Never truncate existing files. Confirm root ownership and permissions.
+On VPS (fresh empty database only for bootstrap):
+
+~~~bash
+sudo install -d -o root -g root -m 0700 /srv/fullhouse/auth
+for name in database runtime bootstrap; do
+    p="/srv/fullhouse/auth/$name.env"
+    sudo test -e "$p" || sudo install -o root -g root -m 0600 /dev/null "$p"
+done
+sudoedit /srv/fullhouse/auth/database.env
+sudoedit /srv/fullhouse/auth/runtime.env
+sudoedit /srv/fullhouse/auth/bootstrap.env
+sudo ls -ld /srv/fullhouse/auth
+sudo ls -l /srv/fullhouse/auth
+~~~
+
+Paste the corresponding templates below, replacing all placeholders. For an existing realm do not create bootstrap.env. Generate independent WEB_CLIENT_SECRET and bootstrap password with openssl rand -hex 32; use the already-created DB password. Do not print files into logs.
 
 File /srv/fullhouse/auth/database.env: exactly six unquoted entries:
 
@@ -555,7 +882,29 @@ Issuer must be exactly https://auth.full-house.dev/realms/fullhouse. Verify the 
 
 ## 13. Billing sandbox configuration and deployment
 
-Create /srv/fullhouse/billing/database.env in the same manner as Auth with database/user fullhouse_billing and its own independent password. Use the same six keys, host, port and TLS mode. Remove ConnectionStrings__Billing from runtime.env.
+On VPS:
+
+~~~bash
+sudo install -d -o root -g root -m 0700 /srv/fullhouse/billing
+for name in database runtime; do
+    p="/srv/fullhouse/billing/$name.env"
+    sudo test -e "$p" || sudo install -o root -g root -m 0600 /dev/null "$p"
+done
+sudoedit /srv/fullhouse/billing/database.env
+~~~
+
+Paste exactly:
+
+~~~dotenv
+PGHOST=172.30.240.1
+PGPORT=5432
+PGDATABASE=fullhouse_billing
+PGUSER=fullhouse_billing
+PGPASSWORD=REPLACE_WITH_ACTUAL_32_OR_MORE_HEX_PASSWORD
+PGSSLMODE=require
+~~~
+
+Then sudoedit /srv/fullhouse/billing/runtime.env and fill the runtime template below after obtaining Stripe values. Remove ConnectionStrings__Billing from runtime.env.
 
 In Stripe sandbox create a fixed recurring price per product/plan; configure the hosted portal for payment-method management and end-of-period cancellation only. Register HTTPS webhook https://billing.full-house.dev/v1/webhooks/stripe and obtain the endpoint-specific signing secret. Configure checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, applicable customer.subscription and invoice events listed in the reviewed Billing README. Check the compatible API version. No live keys, real payments, arbitrary client-provided return URLs or wildcard clients.
 
@@ -618,6 +967,6 @@ Review available disk, docker image usage, journal and service status regularly.
 
 ## 16. Explicit open decisions
 
-This runbook specifies a proposed fresh-host baseline; commands have not been executed against an OVH VPS in this documentation change. Confirm the actual Ubuntu version, VPS capacity, provider tunnel management mode, SMTP provider, client URLs, backup target/retention/recovery objectives, APT runbook and actual service release tags. The example daily backup schedule, personal username, UTC and root-owned token-file service are operator defaults, not established product requirements. The current supported PostgreSQL require TLS mode encrypts without verifying server identity. Review these decisions before production. Neither this document nor a green CI run proves real host readiness.
+This runbook specifies a proposed fresh-host baseline; commands have not been executed against an OVH VPS in this documentation change. Confirm the actual Ubuntu version, VPS capacity, provider tunnel management mode, SMTP provider, client URLs, backup target/retention/recovery objectives, APT migration/restore state and actual service release tags. The example daily backup schedule, personal username, UTC, hostname, APT reader-file layout and unprivileged token-file service using systemd LoadCredential are operator defaults, not established product requirements. The current supported PostgreSQL require TLS mode encrypts without verifying server identity. Review these decisions before production. Neither this document nor a green CI run proves real host readiness.
 
 See also [OVHcloud VPS documentation](https://help.ovhcloud.com/), [Ubuntu OpenSSH](https://documentation.ubuntu.com/server/how-to/security/openssh-server/), [Docker firewall behavior](https://docs.docker.com/engine/network/packet-filtering-firewalls/), and [PostgreSQL 18 client authentication](https://www.postgresql.org/docs/18/client-authentication.html).
