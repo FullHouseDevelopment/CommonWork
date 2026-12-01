@@ -6,6 +6,9 @@ on:
       heavy:
         type: boolean
         default: false
+      rehearse_consumer:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,3 +44,31 @@ jobs:
       - name: Shell syntax
         run: |
           for script in deploy/*.sh; do bash -n "$script"; done
+
+  rehearsal:
+    name: Disposable consumer deployment rehearsal
+    needs: tools
+    if: inputs.heavy && inputs.rehearse_consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: service
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Build and rehearse the selected consumer checkout
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: bash shared/deploy/rehearse-checkout.sh "$GITHUB_WORKSPACE/shared" "$GITHUB_WORKSPACE/service"
