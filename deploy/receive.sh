@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Installed together with the reviewed, self-contained helper and profiles.
 # Only the root-owned, service-specific forced-command wrapper supplies $1.
+receive() (
 set -euo pipefail
 umask 077
-[[ $# == 1 && "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]
+[[ $# -ge 1 && $# -le 2 && "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]
 repo="$1"
-here="$(dirname "$(readlink -f "$0")")"
+here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 helper="$here/FullHouse.Deployment"
 profile="$("$helper" profile "$repo")"
 value() { jq -er --arg key "$1" '.[$key]' <<< "$profile"; }
@@ -13,7 +14,7 @@ value() { jq -er --arg key "$1" '.[$key]' <<< "$profile"; }
 service="$(value service)"
 role="$(value role)"
 project="$(value project)"
-root="/srv/fullhouse/$service"
+root="${2:-/srv/fullhouse/$service}"
 compose_file="$(value compose)"
 network_key="$(value networkKey)"
 host_port="$(value hostPort)"
@@ -236,3 +237,11 @@ mv "$tmp/history" "$root/history/$tag-$sha"
 rm "$root/RECOVERY_REQUIRED"
 mutating=false
 echo "Deployed $tag ($sha) to $public_url"
+
+)
+# Only the root-owned wrapper may invoke the executable; never expose a state
+# root override to an SSH command. Tests source the function in isolation.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  [[ $# == 1 ]] || exit 1
+  receive "$1"
+fi

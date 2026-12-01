@@ -64,6 +64,8 @@ jobs:
             if SSH_ORIGINAL_COMMAND='invalid' bash "$fixture/receive.sh" "$service" 2>"$fixture/error"; then exit 1; fi
             grep -qx 'Invalid deployment request' "$fixture/error"
           done
+      - name: Exercise receiver lifecycle with signed fixtures and simulated dependencies
+        run: sudo bash tests/receiver-lifecycle.sh "$GITHUB_WORKSPACE"
       - name: Validate workflow policy
         uses: ./.github/actions/workflow-policy
         with:
@@ -83,9 +85,11 @@ jobs:
       - name: Lint workflows
         shell: bash
         run: |
-          # actionlint v1.7.12 predates GitHub's $/ self-repository syntax.
+          # actionlint v1.7.12 predates GitHub's $/ self-repository syntax and
+          # documented job.workflow_* identity properties (rhysd/actionlint#757).
           "$RUNNER_TEMP/actionlint-bin/actionlint" -color \
             -ignore 'invalid format because ref is missing' \
+            -ignore 'property "workflow_(sha|repository)" is not defined in object type \{check_run_id:' \
             -ignore 'not following the format .* nor "./path/to/workflow.yml"'
 
       - name: Validate composite action manifests
