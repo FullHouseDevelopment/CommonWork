@@ -93,7 +93,7 @@ public sealed record ServiceProfile(
         ArchivePaths.Any(path => relative == path || relative.StartsWith(path + "/", StringComparison.Ordinal) ||
             (directory && path.StartsWith(relative + "/", StringComparison.Ordinal)));
 
-    public void ValidateHealth(string json)
+    public void ValidateHealth(string json, string? tag = null, string? sha = null)
     {
         using var document = JsonDocument.Parse(json);
         var health = document.RootElement;
@@ -102,6 +102,10 @@ public sealed record ServiceProfile(
               health.TryGetProperty("jwks_uri", out var jwks) &&
               jwks.GetString()?.StartsWith(PublicUrl + "/", StringComparison.Ordinal) == true
             : health.TryGetProperty("status", out var status) && status.GetString() == "ok";
+        if (HealthKind == "status" && (tag is not null || sha is not null))
+            valid = valid && Matches(tag, @"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)") && Matches(sha, "[0-9a-f]{40}") &&
+                health.TryGetProperty("tag", out var actualTag) && actualTag.GetString() == tag &&
+                health.TryGetProperty("commit", out var actualCommit) && actualCommit.GetString() == sha;
         if (!valid) throw new InvalidDataException("Service health verification failed");
     }
 

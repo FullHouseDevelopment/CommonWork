@@ -63,7 +63,7 @@ printf 'curl %s\n' "$*" >> "$TEST_TRACE"
 if [[ "$TEST_REPO" == FullHouse.Auth ]]; then
   echo '{"issuer":"https://auth.full-house.dev/realms/fullhouse","jwks_uri":"https://auth.full-house.dev/realms/fullhouse/protocol/openid-connect/certs"}'
 else
-  echo '{"status":"ok"}'
+  echo '{"status":"ok","tag":"v1.2.3","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'
 fi
 MOCK
 chmod +x "$fixture/bin/"*

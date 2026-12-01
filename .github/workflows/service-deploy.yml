@@ -149,4 +149,6 @@ jobs:
       - name: Verify public canonical endpoint
         env:
           REPO: ${{ github.event.repository.name }}
-        run: bash shared/deploy/check-public.sh "$REPO" dotnet shared/tools/Deployment/bin/Release/net10.0/FullHouse.Deployment.dll
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+        run: bash shared/deploy/check-public.sh "$REPO" "$TAG" "$SOURCE_SHA" dotnet shared/tools/Deployment/bin/Release/net10.0/FullHouse.Deployment.dll

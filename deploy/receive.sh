@@ -106,15 +106,15 @@ else
   set_runtime_variable "$connection_variable" "$connection"
   unset connection
 fi
-assert_health() { "$helper" health "$repo"; }
+assert_health() { "$helper" health "$repo" "$tag" "$sha"; }
 check_public() {
   local -a headers=()
   if [[ "$health_kind" == oidc ]]; then
     local host="${public_url#https://}"
     headers=(-H "Host: $host" -H "X-Forwarded-Host: $host" -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Port: 443')
   fi
-  curl -q --fail --silent --show-error --max-time 15 "${headers[@]}" "http://127.0.0.1:$host_port$health_path" | assert_health || return 1
-  curl -q --proto '=https' --fail --silent --show-error --max-time 15 "$public_url$health_path" | assert_health
+  curl -q --fail --silent --show-error --max-time 5 "${headers[@]}" "http://127.0.0.1:$host_port$health_path" | assert_health || return 1
+  curl -q --proto '=https' --fail --silent --show-error --max-time 5 "$public_url$health_path" | assert_health
 }
 verify_running() {
   local dir="$1" id
@@ -231,9 +231,10 @@ else
 fi
 verify_running "$candidate"
 ready=false
-for attempt in {1..30}; do
+deadline=$((SECONDS + 60))
+while (( SECONDS < deadline )); do
   if check_public; then ready=true; break; fi
-  sleep 3
+  sleep 1
 done
 [[ "$ready" == true ]]
 ln -s "$candidate" "$root/current.new"

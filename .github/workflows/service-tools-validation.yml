@@ -18,6 +18,8 @@ jobs:
   tools:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      rehearse: ${{ steps.profile.outputs.rehearse }}
     steps:
       - name: Require immutable tooling ref
         env:
@@ -38,6 +40,47 @@ jobs:
       - name: Integration tests
         if: inputs.heavy
         run: dotnet test tests/Integration/Integration.csproj --configuration Release
+      - name: Select rehearsal strategy from reviewed service profile
+        id: profile
+        if: inputs.heavy
+        env:
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          profile="$(tools/Deployment/bin/Release/net10.0/FullHouse.Deployment profile "$REPO")"
+          if [[ "$(jq -er .startMode <<< "$profile")" == migrate ]]; then
+            echo 'rehearse=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'rehearse=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Shell syntax
         run: |
           for script in deploy/*.sh; do bash -n "$script"; done
+
+  rehearsal:
+    name: Disposable consumer deployment rehearsal
+    needs: tools
+    if: inputs.heavy && needs.tools.outputs.rehearse == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: service
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Build and rehearse the selected consumer checkout
+        env:
+          GH_REPO: ${{ github.repository }}
+        run: bash shared/deploy/rehearse-checkout.sh "$GITHUB_WORKSPACE/shared" "$GITHUB_WORKSPACE/service"
