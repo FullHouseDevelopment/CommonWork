@@ -33,8 +33,16 @@ case "$1" in
       case "$arg" in
         config)
           [[ "$TEST_FAIL" != pre ]] || exit 1
-          if [[ "$*" == *--services* ]]; then echo "$role"
-          elif [[ "$*" == *--format* ]]; then printf '{"networks":{"%s-db":{"name":"fullhouse-backend"}}}\n' "$TEST_SERVICE"; fi
+          if [[ "$*" == *--format* ]]; then
+            if [[ "$TEST_SERVICE" == auth ]]; then
+              jq -n --arg project "$prefix" --arg role "$role" --arg source "$TEST_ROOT/releases/v1.2.3-$(printf 'a%.0s' {1..40})/keycloak/fullhouse-realm.json" \
+                --arg url "$KC_DB_URL" --arg user "$KC_DB_USERNAME" --arg password "$KC_DB_PASSWORD" \
+                '{name:$project,services:{($role):{image:"fullhouse-auth-keycloak:v1.2.3",pull_policy:"never",command:["start","--import-realm"],environment:{KC_DB:"postgres",KC_HOSTNAME:"https://auth.full-house.dev",KC_DB_URL:$url,KC_DB_USERNAME:$user,KC_DB_PASSWORD:$password},ports:[{target:8080,published:"8082",host_ip:"127.0.0.1",protocol:"tcp"}],networks:{"auth-db":null},volumes:[{type:"bind",source:$source,target:"/opt/keycloak/data/import/fullhouse-realm.json",read_only:true}]}},networks:{"auth-db":{name:"fullhouse-backend",external:true}}}'
+            else
+              jq -n --arg project "$prefix" --arg role "$role" --arg connection "$ConnectionStrings__Billing" \
+                '{name:$project,services:{($role):{image:"fullhouse-billing:v1.2.3",pull_policy:"never",environment:{ConnectionStrings__Billing:$connection,Billing__Issuer:"https://auth.full-house.dev/realms/fullhouse",ASPNETCORE_URLS:"http://+:8080"},ports:[{target:8080,published:"8083",host_ip:"127.0.0.1",protocol:"tcp"}],networks:{"billing-db":null},read_only:true,tmpfs:["/tmp"],security_opt:["no-new-privileges:true"],cap_drop:["ALL"]}},networks:{"billing-db":{name:"fullhouse-backend",external:true}}}'
+            fi
+          fi
           exit 0 ;;
         ps) echo test-container; exit 0 ;;
         stop) exit 0 ;;

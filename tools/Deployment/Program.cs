@@ -10,6 +10,10 @@ try
         case ["profile", var profileRepo]:
             Console.WriteLine(ServiceProfile.Load(profileRepo).ToJson());
             break;
+        case ["compose", var composeRepo, var candidate, var runtimeEnv, var composeTag]:
+            ComposePolicy.Validate(ServiceProfile.Load(composeRepo), Console.In.ReadToEnd(), candidate, runtimeEnv, composeTag,
+                Environment.GetEnvironmentVariable);
+            break;
         case ["health", var healthRepo]:
             ServiceProfile.Load(healthRepo).ValidateHealth(Console.In.ReadToEnd());
             break;

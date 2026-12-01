@@ -171,6 +171,9 @@ services:
   $role:
     image: $image_prefix:$tag
     pull_policy: never
+    build: !reset null
+    env_file: !override
+      - $root/runtime.env
     environment:
       $issuer_variable: $(value issuer)
       $connection_variable: \${$connection_variable:?}
@@ -181,10 +184,13 @@ services:
         protocol: tcp
 EOF
 fi
-compose_at "$candidate" config --quiet
-[[ "$(compose_at "$candidate" config --services)" == "$role" ]]
-db_network="$(compose_at "$candidate" config --format json | jq -er --arg key "$network_key" '.networks[$key].name')"
-[[ "$db_network" == "$network" ]]
+# Never print resolved configuration: it includes runtime credentials.
+compose_at "$candidate" config --format json | "$helper" compose "$repo" "$candidate" "$root/runtime.env" "$tag"
+if [[ "$start_mode" == keycloak && -z "$previous" ]]; then
+  docker compose --project-name "$project" --project-directory "$candidate" --env-file "$root/runtime.env" --env-file "$root/bootstrap.env" -f "$candidate/$compose_file" -f "$candidate/deploy.override.yml" -f "$candidate/compose.bootstrap.yml" config --format json |
+    "$helper" compose "$repo" "$candidate" "$root/runtime.env" "$tag"
+fi
+db_network="$network"
 docker network inspect "$db_network" >/dev/null
 image_name() { if [[ "$1" == backup ]]; then printf '%s:%s' "$backup_prefix" "$tag"; else printf '%s:%s' "$image_prefix" "$tag"; fi; }
 for image_role in "$role" backup; do
