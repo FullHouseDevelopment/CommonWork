@@ -1,0 +1,152 @@
+name: Shared protected service promotion
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      target:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shared-deploy-${{ github.repository }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      sha: ${{ steps.identity.outputs.sha }}
+      tag_object: ${{ steps.identity.outputs.tag_object }}
+      public_url: ${{ steps.profile.outputs.public_url }}
+    steps:
+      - name: Require trusted main and production target
+        env:
+          TARGET: ${{ inputs.target }}
+        run: '[[ "$GITHUB_REF" == refs/heads/main && "$TARGET" == production ]]'
+      - name: Require immutable tooling ref
+        env:
+          TOOLING_REF: ${{ job.workflow_sha }}
+        run: '[[ "$TOOLING_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: service
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Resolve reviewed service profile
+        id: profile
+        env:
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          profile="$(dotnet run --project shared/tools/Deployment/Deployment.csproj --configuration Release --no-launch-profile -- profile "$REPO")"
+          printf 'public_url=%s\n' "$(jq -er .publicUrl <<< "$profile")" >> "$GITHUB_OUTPUT"
+      - name: Require published non-prerelease tag on trusted main
+        id: identity
+        working-directory: service
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$(git cat-file -t "refs/tags/$TAG")" == tag ]]
+          sha="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          git merge-base --is-ancestor "$sha" HEAD
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease |
+            jq -e --arg tag "$TAG" '.tagName == $tag and (.isDraft | not) and (.isPrerelease | not)' >/dev/null
+          tag_object="$(git rev-parse --verify "refs/tags/$TAG")"
+          [[ "$(git cat-file -p "$tag_object" | sed -n '2p')" == "type commit" ]]
+          printf 'sha=%s\ntag_object=%s\n' "$sha" "$tag_object" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    name: Promote verified release
+    needs: resolve
+    environment:
+      name: ${{ inputs.target }}
+      url: ${{ needs.resolve.outputs.public_url }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Build trusted verification tool
+        run: dotnet build shared/tools/Release/Release.csproj --configuration Release
+      - name: Verify release assets and transfer to restricted host receiver
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          TAG_OBJECT: ${{ needs.resolve.outputs.tag_object }}
+          GH_REPO: ${{ github.repository }}
+          DEPLOY_ENABLED: ${{ vars.DEPLOY_ENABLED }}
+          SSH_HOST: ${{ vars.DEPLOY_SSH_HOST }}
+          SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          RELEASE_SIGNING_PUBLIC_KEY: ${{ vars.RELEASE_SIGNING_PUBLIC_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_ENABLED" == true && -n "$SSH_KEY" && -n "$KNOWN_HOSTS" && -n "$RELEASE_SIGNING_PUBLIC_KEY" ]]
+          [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          [[ "$SSH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( SSH_PORT <= 65535 ))
+          repo="${GH_REPO##*/}"
+          profile="$(dotnet "$GITHUB_WORKSPACE/shared/tools/Deployment/bin/Release/net10.0/FullHouse.Deployment.dll" profile "$repo")"
+          service="$(jq -er .service <<< "$profile")"
+          [[ "$service" =~ ^[a-z][a-z0-9-]*$ ]]
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          umask 077
+          printf '%s\n' "$SSH_KEY" > "$tmp/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$tmp/known_hosts"
+          printf '%s\n' "$RELEASE_SIGNING_PUBLIC_KEY" > "$tmp/release-signing.pub.pem"
+          mkdir "$tmp/assets"
+          cd "$tmp/assets"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir .
+          mode="$(sed -n 's/^service_only=//p' release-identity.txt)"
+          dotnet run --project "$GITHUB_WORKSPACE/shared/tools/Release/Release.csproj" --configuration Release --no-launch-profile --no-build -- verify-signed "$tmp/assets" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$mode" "$tmp/release-signing.pub.pem"
+          tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')"
+          [[ "$tag_object" == "$TAG_OBJECT" ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq '.object.type')" == commit ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq '.object.sha')" == "$SOURCE_SHA" ]]
+          for file in "$repo-$TAG-deployment.tar.gz" "$repo-$TAG-images.tar.gz" images.json release-identity.txt; do
+            test -s "$file"
+            grep -E "^[0-9a-f]{64} [ *]" SHA256SUMS | grep -F "  $file" >/dev/null
+          done
+          tar -cf - -- SHA256SUMS SHA256SUMS.sig release-identity.txt images.json "$repo-$TAG-deployment.tar.gz" "$repo-$TAG-images.tar.gz" |
+            ssh -T -p "$SSH_PORT" -i "$tmp/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" \
+              -o GlobalKnownHostsFile=/dev/null -o ClearAllForwardings=yes \
+              -o ConnectTimeout=20 "fullhouse-$service-deploy@$SSH_HOST" "deploy $TAG $SOURCE_SHA $TAG_OBJECT"
+      - name: Verify public canonical endpoint
+        env:
+          REPO: ${{ github.event.repository.name }}
+        run: bash shared/deploy/check-public.sh "$REPO" dotnet shared/tools/Deployment/bin/Release/net10.0/FullHouse.Deployment.dll

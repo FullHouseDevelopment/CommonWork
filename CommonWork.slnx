@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="tools/Deployment/Deployment.csproj" />
+  <Project Path="tools/Release/Release.csproj" />
+  <Project Path="tests/UnitTest/UnitTest.csproj" />
+  <Project Path="tests/Integration/Integration.csproj" />
+</Solution>

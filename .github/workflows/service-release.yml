@@ -1,0 +1,224 @@
+name: Shared selected service release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      dry_run:
+        type: boolean
+        default: true
+      service_only:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shared-service-release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve trusted tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
+      version: ${{ steps.tag.outputs.version }}
+      tag_object: ${{ steps.tag.outputs.tag_object }}
+    steps:
+      - name: Require main workflow
+        run: test "$GITHUB_REF" = refs/heads/main
+      - name: Require immutable tooling ref
+        env:
+          TOOLING_REF: ${{ job.workflow_sha }}
+        run: '[[ "$TOOLING_REF" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: service
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Verify annotated release identity
+        id: tag
+        env:
+          TAG: ${{ inputs.tag }}
+          FULLHOUSE_RELEASE_ROOT: ${{ github.workspace }}/service
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          dotnet run --project shared/tools/Deployment/Deployment.csproj --configuration Release --no-launch-profile -- profile "$REPO" >/dev/null
+          dotnet run --project shared/tools/Release/Release.csproj --configuration Release --no-launch-profile -- resolve "$TAG"
+
+  guard:
+    needs: resolve
+    uses: FullHouseDevelopment/CommonWork/.github/workflows/profile-guard.yml@06263e4615e01bba107bc2f58de797a1dde05972
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
+      tier: heavy
+      check_version_intent: false
+
+  validate:
+    name: Validate selected service and shared tooling
+    needs: [resolve, guard]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: service
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Shared unit and integration tests
+        run: |
+          dotnet test shared/tests/UnitTest/UnitTest.csproj --configuration Release
+          dotnet test shared/tests/Integration/Integration.csproj --configuration Release
+      - name: Heavy service validation
+        working-directory: service
+        run: bash .github/ci/validate-release.sh
+
+  stage:
+    name: Stage exact-tag release artifacts
+    needs: [resolve, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          path: service
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Build explicitly selected client packages and deployment archive
+        working-directory: service
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          TAG_OBJECT: ${{ needs.resolve.outputs.tag_object }}
+          GH_REPO: ${{ github.repository }}
+          SERVICE_ONLY: ${{ inputs.service_only }}
+          FULLHOUSE_RELEASE_ROOT: ${{ github.workspace }}/service
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
+          repo="${GH_REPO##*/}"
+          profile="$(dotnet run --project "$GITHUB_WORKSPACE/shared/tools/Deployment/Deployment.csproj" --configuration Release --no-launch-profile -- profile "$repo")"
+          mapfile -t archive_paths < <(jq -er '.archivePaths[]' <<< "$profile")
+          (( ${#archive_paths[@]} > 0 ))
+          out="$RUNNER_TEMP/release-candidate"
+          mkdir "$out"
+          tool="$GITHUB_WORKSPACE/shared/tools/Release/Release.csproj"
+          git archive --format=tar --prefix="$repo/" "$SOURCE_SHA" -- "${archive_paths[@]}" |
+            gzip -n > "$out/$repo-$TAG-deployment.tar.gz"
+          if [[ "$SERVICE_ONLY" != true ]]; then
+            dotnet run --project "$tool" --configuration Release --no-launch-profile -- pack "$out" "$VERSION" "$SOURCE_SHA"
+          fi
+          bash -n .github/deploy/build-images.sh
+          bash -n deploy/receive.sh
+          export COMMONWORK_IMAGE_LIBRARY="$GITHUB_WORKSPACE/shared/deploy/image-library.sh"
+          bash .github/deploy/build-images.sh "$out" "$TAG"
+          printf 'tag=%s\ncommit=%s\ntag_object=%s\nservice_only=%s\n' "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$SERVICE_ONLY" > "$out/release-identity.txt"
+          export LC_ALL=C
+          (cd "$out" && sha256sum -- * > SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
+          dotnet run --project "$tool" --configuration Release --no-launch-profile -- verify "$out" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$SERVICE_ONLY"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    if: ${{ !inputs.dry_run }}
+    name: Publish verified artifacts
+    needs: [resolve, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: shared
+          persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+      - name: Build trusted release tooling
+        run: dotnet build shared/tools/Release/Release.csproj --configuration Release
+      - name: Sign verified candidate using protected release key
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          TAG_OBJECT: ${{ needs.resolve.outputs.tag_object }}
+          SERVICE_ONLY: ${{ inputs.service_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$RELEASE_SIGNING_PRIVATE_KEY" ]]
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_PRIVATE_KEY" > "$key"
+          unset RELEASE_SIGNING_PRIVATE_KEY
+          dotnet run --project shared/tools/Release/Release.csproj --configuration Release --no-launch-profile --no-build -- sign "$RUNNER_TEMP/release-candidate" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$SERVICE_ONLY" "$key" "$RUNNER_TEMP/release-signing.pub.pem"
+      - name: Verify and publish without replacing existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          TAG_OBJECT: ${{ needs.resolve.outputs.tag_object }}
+          SERVICE_ONLY: ${{ inputs.service_only }}
+          FULLHOUSE_RELEASE_ROOT: ${{ github.workspace }}/shared
+        shell: bash
+        run: dotnet run --project shared/tools/Release/Release.csproj --configuration Release --no-launch-profile --no-build -- publish "$RUNNER_TEMP/release-candidate" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$SERVICE_ONLY" "$RUNNER_TEMP/release-signing.pub.pem"

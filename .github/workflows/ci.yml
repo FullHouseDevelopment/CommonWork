@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_integration_tests:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +42,30 @@ jobs:
           node --test .github/actions/ci-impact/plan.test.js
           node --test .github/actions/ci-reuse/probe.test.js
 
+      - name: Set up .NET
+        uses: ./.github/actions/setup-dotnet
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
+      - name: Test shared release and deployment tooling
+        run: dotnet test tests/UnitTest/UnitTest.csproj --configuration Release
+      - name: Test package publication fixtures
+        if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' || inputs.force_integration_tests == true }}
+        run: dotnet test tests/Integration/Integration.csproj --configuration Release
+      - name: Validate deployment scripts
+        run: |
+          for script in deploy/*.sh; do bash -n "$script"; done
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          cp deploy/receive.sh "$fixture/"
+          cp -a tools/Deployment/bin/Release/net10.0/. "$fixture/"
+          for service in FullHouse.Auth FullHouse.Billing; do
+            if SSH_ORIGINAL_COMMAND='invalid' bash "$fixture/receive.sh" "$service" 2>"$fixture/error"; then exit 1; fi
+            grep -qx 'Invalid deployment request' "$fixture/error"
+          done
+      - name: Exercise signed receiver lifecycle with real Compose rendering and simulated mutations
+        run: sudo bash tests/receiver-lifecycle.sh "$GITHUB_WORKSPACE"
       - name: Validate workflow policy
         uses: ./.github/actions/workflow-policy
         with:
@@ -56,9 +85,11 @@ jobs:
       - name: Lint workflows
         shell: bash
         run: |
-          # actionlint v1.7.12 predates GitHub's $/ self-repository syntax.
+          # actionlint v1.7.12 predates GitHub's $/ self-repository syntax and
+          # documented job.workflow_* identity properties (rhysd/actionlint#757).
           "$RUNNER_TEMP/actionlint-bin/actionlint" -color \
             -ignore 'invalid format because ref is missing' \
+            -ignore 'property "workflow_(sha|repository)" is not defined in object type \{check_run_id:' \
             -ignore 'not following the format .* nor "./path/to/workflow.yml"'
 
       - name: Validate composite action manifests
