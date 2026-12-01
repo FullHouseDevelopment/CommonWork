@@ -39,7 +39,7 @@ case "$1" in
           if [[ "$TEST_FAIL" == policy ]]; then
             "$TEST_DOCKER" "$@" | jq --arg role "$role" '.services[$role].privileged = true'
           else
-            "$TEST_DOCKER" "$@"
+            "$TEST_DOCKER" "$@" | tee "$TEST_ROOT/resolved.json"
           fi
           exit ;;
         ps) echo test-container; exit 0 ;;
@@ -179,6 +179,11 @@ YAML
         test ! -e "$candidate" ;;
       post)
         if run_receiver; then echo 'Mutation failure accepted' >&2; exit 1; fi
+        if [[ ! -s "$root/RECOVERY_REQUIRED" ]]; then
+          echo "Post-mutation scenario stopped before mutation; resolved synthetic fixture (environment values omitted):" >&2
+          if [[ -s "$root/resolved.json" ]]; then jq 'del(.services[].environment)' "$root/resolved.json" >&2; fi
+          exit 1
+        fi
         test -d "$candidate"
         test -s "$root/RECOVERY_REQUIRED"
         test ! -e "$root/current"
