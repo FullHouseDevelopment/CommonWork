@@ -111,10 +111,11 @@ jobs:
           SSH_PORT: ${{ vars.DEPLOY_SSH_PORT || '22' }}
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          RELEASE_SIGNING_PUBLIC_KEY: ${{ vars.RELEASE_SIGNING_PUBLIC_KEY }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$DEPLOY_ENABLED" == true && -n "$SSH_KEY" && -n "$KNOWN_HOSTS" ]]
+          [[ "$DEPLOY_ENABLED" == true && -n "$SSH_KEY" && -n "$KNOWN_HOSTS" && -n "$RELEASE_SIGNING_PUBLIC_KEY" ]]
           [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
           [[ "$SSH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( SSH_PORT <= 65535 ))
           repo="${GH_REPO##*/}"
@@ -126,11 +127,12 @@ jobs:
           umask 077
           printf '%s\n' "$SSH_KEY" > "$tmp/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$tmp/known_hosts"
+          printf '%s\n' "$RELEASE_SIGNING_PUBLIC_KEY" > "$tmp/release-signing.pub.pem"
           mkdir "$tmp/assets"
           cd "$tmp/assets"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir .
           mode="$(sed -n 's/^service_only=//p' release-identity.txt)"
-          dotnet run --project "$GITHUB_WORKSPACE/shared/tools/Release/Release.csproj" --configuration Release --no-launch-profile --no-build -- verify "$tmp/assets" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$mode"
+          dotnet run --project "$GITHUB_WORKSPACE/shared/tools/Release/Release.csproj" --configuration Release --no-launch-profile --no-build -- verify-signed "$tmp/assets" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$mode" "$tmp/release-signing.pub.pem"
           tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha')"
           [[ "$tag_object" == "$TAG_OBJECT" ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_object" --jq '.object.type')" == commit ]]
@@ -139,7 +141,7 @@ jobs:
             test -s "$file"
             grep -E "^[0-9a-f]{64} [ *]" SHA256SUMS | grep -F "  $file" >/dev/null
           done
-          tar -cf - -- SHA256SUMS release-identity.txt images.json "$repo-$TAG-deployment.tar.gz" "$repo-$TAG-images.tar.gz" |
+          tar -cf - -- SHA256SUMS SHA256SUMS.sig release-identity.txt images.json "$repo-$TAG-deployment.tar.gz" "$repo-$TAG-images.tar.gz" |
             ssh -T -p "$SSH_PORT" -i "$tmp/key" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" \
               -o GlobalKnownHostsFile=/dev/null -o ClearAllForwardings=yes \

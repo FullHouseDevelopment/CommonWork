@@ -4,8 +4,8 @@ try
 {
     switch (args)
     {
-        case ["verify-bundle", var repo, var bundle, var destination, var tag, var sha, var tagObject]:
-            DeploymentTools.VerifyBundle(bundle, destination, repo, tag, sha, tagObject);
+        case ["verify-bundle", var repo, var bundle, var destination, var tag, var sha, var tagObject, var publicKey]:
+            DeploymentTools.VerifyBundle(bundle, destination, repo, tag, sha, tagObject, publicKey);
             break;
         case ["profile", var profileRepo]:
             Console.WriteLine(ServiceProfile.Load(profileRepo).ToJson());

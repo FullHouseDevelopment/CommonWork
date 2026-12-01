@@ -16,6 +16,7 @@ public sealed class DeploymentBundleTests(string repo, string role)
     private const string Tag = "v1.2.3";
     private static readonly string Sha = new('a', 40);
     private static readonly string Obj = new('b', 40);
+    private static readonly RSA SigningKey = RSA.Create(3072);
 
     private static byte[] Tar(IEnumerable<(string Name, byte[]? Data)> entries, bool gzip = false)
     {
@@ -52,9 +53,15 @@ public sealed class DeploymentBundleTests(string repo, string role)
         var sums = string.Concat(assets.Select(pair => $"{Convert.ToHexStringLower(SHA256.HashData(pair.Value))}  {pair.Key}\n"));
         if (package) sums += new string('f',64) + "  Fixture.1.2.3.nupkg\n";
         var entries = assets.Select(pair => (pair.Key, (byte[]?)pair.Value)).ToList();
-        entries.Add(("SHA256SUMS", Encoding.UTF8.GetBytes(sums)));
+        var manifest = Encoding.UTF8.GetBytes(sums);
+        entries.Add(("SHA256SUMS", manifest));
+        entries.Add(("SHA256SUMS.sig", SigningKey.SignData(manifest, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)));
+        var publicKey = Path.Combine(temp.Path, "release.pub.pem");
+        File.WriteAllText(publicKey, SigningKey.ExportSubjectPublicKeyInfoPem());
         switch (failure)
         {
+            case "signature": entries[^1] = ("SHA256SUMS.sig", [0]); break;
+            case "missing-signature": entries.RemoveAt(entries.Count - 1); break;
             case "checksum": entries[2] = ("images.json", [0]); break;
             case "missing": entries.RemoveAll(e => e.Item1 == "images.json"); break;
             case "duplicate": entries.Add(("images.json", [0])); break;
@@ -65,7 +72,7 @@ public sealed class DeploymentBundleTests(string repo, string role)
         var destination = Directory.CreateDirectory(Path.Combine(temp.Path, "verified")).FullName;
         try
         {
-            DeploymentTools.VerifyBundle(bundle, destination, Repo, Tag, source ?? Sha, obj ?? Obj);
+            DeploymentTools.VerifyBundle(bundle, destination, Repo, Tag, source ?? Sha, obj ?? Obj, publicKey);
         }
         finally
         {
@@ -79,6 +86,8 @@ public sealed class DeploymentBundleTests(string repo, string role)
     [TestCase(true)]
     public void ValidBundle(bool package) => Verify(Assets(package: package), package: package);
 
+    [TestCase("signature")]
+    [TestCase("missing-signature")]
     [TestCase("checksum")]
     [TestCase("missing")]
     [TestCase("duplicate")]
@@ -89,6 +98,8 @@ public sealed class DeploymentBundleTests(string repo, string role)
     [TestCase("FullHouse.Auth/../../outside")]
     [TestCase("FullHouse.Billing/../../outside")]
     [TestCase("/outside")]
+    [TestCase("FullHouse.Auth/deploy.override.yml")]
+    [TestCase("FullHouse.Billing/.env")]
     public void InvalidInnerArchive(string name) => Assert.That(() => Verify(Assets(inner: name)), Throws.TypeOf<InvalidDataException>());
 
     [Test]

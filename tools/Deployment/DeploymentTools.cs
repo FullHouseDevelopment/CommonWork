@@ -63,7 +63,7 @@ public static class DeploymentTools
         return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
-    public static void VerifyBundle(string bundle, string destination, string repo, string tag, string sha, string tagObject)
+    public static void VerifyBundle(string bundle, string destination, string repo, string tag, string sha, string tagObject, string publicKey)
     {
         var profile = ServiceProfile.Load(repo);
         Require(Matches(tag, @"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)") &&
@@ -74,7 +74,8 @@ public static class DeploymentTools
         var images = $"{repo}-{tag}-images.tar.gz";
         var assets = new HashSet<string>(StringComparer.Ordinal) { deployment, images, "images.json", "release-identity.txt" };
         using (var input = File.OpenRead(bundle))
-            Extract(input, destination, repo, new HashSet<string>(assets, StringComparer.Ordinal) { "SHA256SUMS" });
+            Extract(input, destination, repo, new HashSet<string>(assets, StringComparer.Ordinal) { ReleaseSignature.Manifest, ReleaseSignature.Signature });
+        ReleaseSignature.Verify(destination, publicKey);
         var checksums = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var line in File.ReadLines(Path.Combine(destination, "SHA256SUMS")))
         {

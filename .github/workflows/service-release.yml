@@ -193,6 +193,24 @@ jobs:
           path: ${{ runner.temp }}/release-candidate
       - name: Build trusted release tooling
         run: dotnet build shared/tools/Release/Release.csproj --configuration Release
+      - name: Sign verified candidate using protected release key
+        env:
+          RELEASE_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          TAG_OBJECT: ${{ needs.resolve.outputs.tag_object }}
+          SERVICE_ONLY: ${{ inputs.service_only }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$RELEASE_SIGNING_PRIVATE_KEY" ]]
+          umask 077
+          key="$(mktemp)"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$RELEASE_SIGNING_PRIVATE_KEY" > "$key"
+          unset RELEASE_SIGNING_PRIVATE_KEY
+          dotnet run --project shared/tools/Release/Release.csproj --configuration Release --no-launch-profile --no-build -- sign "$RUNNER_TEMP/release-candidate" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$SERVICE_ONLY" "$key" "$RUNNER_TEMP/release-signing.pub.pem"
       - name: Verify and publish without replacing existing assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -203,4 +221,4 @@ jobs:
           SERVICE_ONLY: ${{ inputs.service_only }}
           FULLHOUSE_RELEASE_ROOT: ${{ github.workspace }}/shared
         shell: bash
-        run: dotnet run --project shared/tools/Release/Release.csproj --configuration Release --no-launch-profile --no-build -- publish "$RUNNER_TEMP/release-candidate" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$SERVICE_ONLY"
+        run: dotnet run --project shared/tools/Release/Release.csproj --configuration Release --no-launch-profile --no-build -- publish "$RUNNER_TEMP/release-candidate" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$SERVICE_ONLY" "$RUNNER_TEMP/release-signing.pub.pem"

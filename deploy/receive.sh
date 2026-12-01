@@ -50,6 +50,7 @@ secure_file() {
 }
 secure_file "$root/runtime.env"
 secure_file "$root/database.env"
+secure_file "$root/release-signing.pub.pem"
 [[ "$(docker info --format '{{.OSType}}/{{.Architecture}}')" == linux/x86_64 ]]
 mkdir -p "$root/releases" "$root/backups" "$root/history"
 exec 9>"$root/deploy.lock"
@@ -79,7 +80,7 @@ cleanup() {
 trap cleanup EXIT
 cat > "$tmp/incoming.tar"
 mkdir "$tmp/verified"
-"$helper" verify-bundle "$repo" "$tmp/incoming.tar" "$tmp/verified" "$tag" "$sha" "$tag_object"
+"$helper" verify-bundle "$repo" "$tmp/incoming.tar" "$tmp/verified" "$tag" "$sha" "$tag_object" "$root/release-signing.pub.pem"
 assets="$tmp/verified"
 # Driver-specific runtime configuration comes from the same trusted DB file used for backup.
 if [[ "$start_mode" == keycloak ]]; then

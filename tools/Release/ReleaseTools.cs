@@ -150,10 +150,10 @@ public static class ReleaseTools
     }
 
     public static string Inventory(string directory) => string.Concat(Directory.GetFiles(directory)
-        .Where(p => Path.GetFileName(p) != "SHA256SUMS").OrderBy(p => Path.GetFileName(p), StringComparer.Ordinal)
+        .Where(p => Path.GetFileName(p) is not ("SHA256SUMS" or FullHouse.Deployment.ReleaseSignature.Signature)).OrderBy(p => Path.GetFileName(p), StringComparer.Ordinal)
         .Select(p => $"{Digest(p)}  {Path.GetFileName(p)}\n"));
 
-    public static IReadOnlyList<string> Verify(string directory, string repo, string tag, string sha, string obj, string mode)
+    public static IReadOnlyList<string> Verify(string directory, string repo, string tag, string sha, string obj, string mode, string? publicKey = null)
     {
         Require(tag.StartsWith('v') && Version.IsMatch(tag[1..]) && Sha.IsMatch(sha) && Sha.IsMatch(obj), "Invalid release identity");
         Require(mode is "true" or "false", "Invalid service-only mode");
@@ -167,6 +167,11 @@ public static class ReleaseTools
         var images = $"{service}-{tag}-images.tar.gz";
         var packages = paths.Where(p => p.EndsWith(".nupkg", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
         var expected = new HashSet<string>(packages.Select(p => Path.GetFileName(p)!), StringComparer.Ordinal) { "SHA256SUMS", "release-identity.txt", archive, images, "images.json" };
+        if (publicKey is not null)
+        {
+            FullHouse.Deployment.ReleaseSignature.Verify(directory, publicKey);
+            expected.Add(FullHouse.Deployment.ReleaseSignature.Signature);
+        }
         Require(expected.SetEquals(paths.Select(p => Path.GetFileName(p)!)) && new FileInfo(Path.Combine(directory, archive)).Length > 0, "Unexpected or empty deployment artifacts");
         Require(new FileInfo(Path.Combine(directory, images)).Length > 0, "Empty image archive");
         FullHouse.Deployment.DeploymentTools.ValidateImageMetadata(Path.Combine(directory, "images.json"), service, tag);
@@ -192,9 +197,9 @@ public static class ReleaseTools
     }
 
     public static async Task Publish(string root, string directory, string repo, string tag, string sha, string obj, string mode,
-        Command command, Func<string,Task<byte[]?>> read, Func<string,Task> push)
+        Command command, Func<string,Task<byte[]?>> read, Func<string,Task> push, string publicKey)
     {
-        var packages = Verify(directory, repo, tag, sha, obj, mode);
+        var packages = Verify(directory, repo, tag, sha, obj, mode, publicKey);
         void CheckTag()
         {
             using var reference = JsonDocument.Parse(Checked(command, root, "gh", "api", $"repos/{repo}/git/ref/tags/{tag}"));
@@ -214,6 +219,7 @@ public static class ReleaseTools
             Require(!matches[0].GetProperty("draft").GetBoolean(), "Existing draft release requires explicit reconciliation");
             using var existing = new TemporaryDirectory();
             Checked(command, root, "gh", "release", "download", tag, "--repo", repo, "--pattern", "*", "--dir", existing.Path);
+            Verify(existing.Path, repo, tag, sha, obj, mode, publicKey);
             Require(Inventory(existing.Path) == Inventory(directory) && File.ReadAllText(Path.Combine(existing.Path, "SHA256SUMS")) == File.ReadAllText(Path.Combine(directory, "SHA256SUMS")), "Existing release conflicts with candidate");
             foreach (var package in packages)
                 await EnsurePackage(package, read, _ => throw new InvalidOperationException("Existing release has missing package"));

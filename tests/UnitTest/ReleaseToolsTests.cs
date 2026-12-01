@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using FullHouse.Deployment;
 using System.IO.Compression;
 using FullHouse.Release;
 
@@ -171,7 +173,13 @@ public sealed class ReleaseToolsTests(string service, string role)
     public async Task ExistingReleaseIsNeverReplaced(bool draft, bool conflict)
     {
         using var temp = new TemporaryDirectory();
+        using var keys = new TemporaryDirectory();
+        using var rsa = RSA.Create(3072);
+        var privateKey = Path.Combine(keys.Path, "private.pem");
+        var publicKey = Path.Combine(keys.Path, "public.pem");
+        File.WriteAllText(privateKey, rsa.ExportPkcs8PrivateKeyPem());
         Candidate(temp.Path, true);
+        ReleaseSignature.Sign(temp.Path, privateKey, publicKey);
         var writes = 0;
         Command command = (_, args, _) =>
         {
@@ -180,6 +188,8 @@ public sealed class ReleaseToolsTests(string service, string role)
             if (args[1] == "api") return new(0, $"[[{{\"tag_name\":\"{Tag}\",\"draft\":{draft.ToString().ToLowerInvariant()}}}]]");
             if (args[2] == "download")
             {
+                Assert.That(args, Does.Contain("--repo"));
+                Assert.That(args[Array.IndexOf(args, "--repo") + 1], Is.EqualTo(Repo));
                 foreach (var file in Directory.GetFiles(temp.Path)) File.Copy(file, Path.Combine(args[^1], Path.GetFileName(file)));
                 if (conflict) Write(args[^1], "unexpected", "conflict");
                 return new(0, "");
@@ -188,7 +198,7 @@ public sealed class ReleaseToolsTests(string service, string role)
             return new(0, "");
         };
         Task Publish() => ReleaseTools.Publish(temp.Path, temp.Path, Repo, Tag, Sha, Obj, "true", command,
-            _ => throw new AssertionException("No package read expected"), _ => throw new AssertionException("No package push expected"));
+            _ => throw new AssertionException("No package read expected"), _ => throw new AssertionException("No package push expected"), publicKey);
         if (draft || conflict) await Assert.ThrowsAsync<InvalidOperationException>(async () => await Publish());
         else await Publish();
         Assert.That(writes, Is.Zero);

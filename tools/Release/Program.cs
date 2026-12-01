@@ -22,18 +22,26 @@ try
             ReleaseTools.Verify(Path.GetFullPath(directory, root), Env("GH_REPO"), tag, sha, obj, mode);
             break;
         }
-        case ["publish", var directory, var tag, var sha, var obj, var mode]:
+        case ["verify-signed", var signedDirectory, var signedTag, var signedSha, var signedObject, var signedMode, var publicKey]:
+            ReleaseTools.Verify(Path.GetFullPath(signedDirectory, root), Env("GH_REPO"), signedTag, signedSha, signedObject, signedMode, publicKey);
+            break;
+        case ["sign", var signDirectory, var signTag, var signSha, var signObject, var signMode, var privateKey, var exportedKey]:
+            var candidate = Path.GetFullPath(signDirectory, root);
+            ReleaseTools.Verify(candidate, Env("GH_REPO"), signTag, signSha, signObject, signMode);
+            FullHouse.Deployment.ReleaseSignature.Sign(candidate, privateKey, exportedKey);
+            break;
+        case ["publish", var directory, var tag, var sha, var obj, var mode, var publicationKey]:
         {
             var actor = Env("GITHUB_ACTOR");
             var token = Env("GH_TOKEN");
             using (var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(60) })
                 await ReleaseTools.Publish(root, Path.GetFullPath(directory, root), Env("GH_REPO"), tag, sha, obj, mode, ReleaseTools.Execute,
                     path => ReleaseTools.ReadRemotePackage(path, http, actor, token),
-                    path => ReleaseTools.PushPackage(root, path, actor, token, ReleaseTools.Execute));
+                    path => ReleaseTools.PushPackage(root, path, actor, token, ReleaseTools.Execute), publicationKey);
             break;
         }
         default:
-            throw new InvalidOperationException("Expected resolve, pack, verify or publish and their arguments");
+            throw new InvalidOperationException("Expected resolve, pack, verify, verify-signed, sign or publish and their arguments");
     }
     return 0;
 }
