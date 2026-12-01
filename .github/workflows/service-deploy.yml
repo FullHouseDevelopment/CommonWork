@@ -46,15 +46,19 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: shared
           persist-credentials: false
+      - uses: FullHouseDevelopment/CommonWork/.github/actions/setup-dotnet@06263e4615e01bba107bc2f58de797a1dde05972
+        with:
+          global_json_file: ''
+          dotnet_version: '10.0.x'
+          cache: 'false'
       - name: Resolve reviewed service profile
         id: profile
         env:
           REPO: ${{ github.event.repository.name }}
         run: |
           set -euo pipefail
-          profile="shared/tools/Deployment/profiles/$REPO.json"
-          [[ "$(jq -er .repository "$profile")" == "$REPO" ]]
-          printf 'public_url=%s\n' "$(jq -er .publicUrl "$profile")" >> "$GITHUB_OUTPUT"
+          profile="$(dotnet run --project shared/tools/Deployment/Deployment.csproj --configuration Release --no-launch-profile -- profile "$REPO")"
+          printf 'public_url=%s\n' "$(jq -er .publicUrl <<< "$profile")" >> "$GITHUB_OUTPUT"
       - name: Require published non-prerelease tag on trusted main
         id: identity
         working-directory: service
@@ -114,9 +118,8 @@ jobs:
           [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
           [[ "$SSH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( SSH_PORT <= 65535 ))
           repo="${GH_REPO##*/}"
-          profile="$GITHUB_WORKSPACE/shared/tools/Deployment/profiles/$repo.json"
-          [[ "$(jq -er .repository "$profile")" == "$repo" ]]
-          service="$(jq -er .service "$profile")"
+          profile="$(dotnet "$GITHUB_WORKSPACE/shared/tools/Deployment/bin/Release/net10.0/FullHouse.Deployment.dll" profile "$repo")"
+          service="$(jq -er .service <<< "$profile")"
           [[ "$service" =~ ^[a-z][a-z0-9-]*$ ]]
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
@@ -144,4 +147,4 @@ jobs:
       - name: Verify public canonical endpoint
         env:
           REPO: ${{ github.event.repository.name }}
-        run: bash shared/deploy/check-public.sh "shared/tools/Deployment/profiles/$REPO.json"
+        run: bash shared/deploy/check-public.sh "$REPO" dotnet shared/tools/Deployment/bin/Release/net10.0/FullHouse.Deployment.dll

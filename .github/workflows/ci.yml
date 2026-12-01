@@ -59,7 +59,7 @@ jobs:
           fixture="$(mktemp -d)"
           trap 'rm -rf "$fixture"' EXIT
           cp deploy/receive.sh "$fixture/"
-          cp -r tools/Deployment/profiles "$fixture/"
+          cp -a tools/Deployment/bin/Release/net10.0/. "$fixture/"
           for service in FullHouse.Auth FullHouse.Billing; do
             if SSH_ORIGINAL_COMMAND='invalid' bash "$fixture/receive.sh" "$service" 2>"$fixture/error"; then exit 1; fi
             grep -qx 'Invalid deployment request' "$fixture/error"

@@ -61,7 +61,7 @@ jobs:
           REPO: ${{ github.event.repository.name }}
         run: |
           set -euo pipefail
-          test -f "shared/tools/Deployment/profiles/$REPO.json"
+          dotnet run --project shared/tools/Deployment/Deployment.csproj --configuration Release --no-launch-profile -- profile "$REPO" >/dev/null
           dotnet run --project shared/tools/Release/Release.csproj --configuration Release --no-launch-profile -- resolve "$TAG"
 
   guard:
@@ -139,9 +139,8 @@ jobs:
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$SOURCE_SHA" ]]
           repo="${GH_REPO##*/}"
-          profile="$GITHUB_WORKSPACE/shared/tools/Deployment/profiles/$repo.json"
-          [[ "$(jq -er .repository "$profile")" == "$repo" ]]
-          mapfile -t archive_paths < <(jq -er '.archivePaths[]' "$profile")
+          profile="$(dotnet run --project "$GITHUB_WORKSPACE/shared/tools/Deployment/Deployment.csproj" --configuration Release --no-launch-profile -- profile "$repo")"
+          mapfile -t archive_paths < <(jq -er '.archivePaths[]' <<< "$profile")
           (( ${#archive_paths[@]} > 0 ))
           out="$RUNNER_TEMP/release-candidate"
           mkdir "$out"

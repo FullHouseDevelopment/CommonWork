@@ -7,6 +7,12 @@ try
         case ["verify-bundle", var repo, var bundle, var destination, var tag, var sha, var tagObject]:
             DeploymentTools.VerifyBundle(bundle, destination, repo, tag, sha, tagObject);
             break;
+        case ["profile", var profileRepo]:
+            Console.WriteLine(ServiceProfile.Load(profileRepo).ToJson());
+            break;
+        case ["health", var healthRepo]:
+            ServiceProfile.Load(healthRepo).ValidateHealth(Console.In.ReadToEnd());
+            break;
         case ["database-connection", var service, var path]:
             // Consumed only by the trusted receiver via command substitution.
             foreach (var line in DeploymentTools.DatabaseConnection(service, path)) Console.WriteLine(line);

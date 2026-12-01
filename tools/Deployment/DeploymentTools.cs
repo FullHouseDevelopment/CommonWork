@@ -65,7 +65,7 @@ public static class DeploymentTools
 
     public static void VerifyBundle(string bundle, string destination, string repo, string tag, string sha, string tagObject)
     {
-        _ = Role(repo);
+        var profile = ServiceProfile.Load(repo);
         Require(Matches(tag, @"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)") &&
             Matches(sha, "[0-9a-f]{40}") && Matches(tagObject, "[0-9a-f]{40}"), "Invalid selected release identity");
         Require(Directory.Exists(destination) && !File.GetAttributes(destination).HasFlag(FileAttributes.ReparsePoint) &&
@@ -96,12 +96,12 @@ public static class DeploymentTools
         ValidateImageMetadata(Path.Combine(destination, "images.json"), repo, tag);
         using var archive = File.OpenRead(Path.Combine(destination, deployment));
         using var gzip = new GZipStream(archive, CompressionMode.Decompress);
-        Extract(gzip, destination, repo, null);
+        Extract(gzip, destination, repo, null, profile);
         Require(Directory.Exists(Path.Combine(destination, repo)), "Deployment archive root missing");
     }
 
     // Copy regular bytes only, without applying archive modes, ownership or links.
-    private static void Extract(Stream input, string destination, string repo, HashSet<string>? allowed)
+    private static void Extract(Stream input, string destination, string repo, HashSet<string>? allowed, ServiceProfile? profile = null)
     {
         using var reader = new TarReader(input, leaveOpen: true);
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -117,7 +117,8 @@ public static class DeploymentTools
             Require(parts.All(p => p.Length > 0 && p != "." && p != ".." && !p.Contains('\\') && !p.Contains(':')) &&
                 !Path.IsPathRooted(name) && seen.Add(name), "Unsafe or duplicate archive path");
             if (allowed is not null) Require(regular && allowed.Contains(name), "Unexpected bundle file");
-            else Require(parts[0] == repo && (directory || parts.Length > 1), "Unexpected deployment archive root");
+            else Require(parts[0] == repo && (directory || parts.Length > 1) &&
+                (parts.Length == 1 || profile!.AllowsArchivePath(string.Join("/", parts.Skip(1)), directory)), "Unexpected deployment archive path");
             var target = Path.Combine(destination, Path.Combine(parts));
             if (directory) Directory.CreateDirectory(target);
             else

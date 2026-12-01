@@ -6,9 +6,9 @@ umask 077
 [[ $# == 1 && "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]
 repo="$1"
 here="$(dirname "$(readlink -f "$0")")"
-profile="$here/profiles/$repo.json"
 helper="$here/FullHouse.Deployment"
-value() { jq -er --arg key "$1" '.[$key]' "$profile"; }
+profile="$("$helper" profile "$repo")"
+value() { jq -er --arg key "$1" '.[$key]' <<< "$profile"; }
 [[ "$(value repository)" == "$repo" ]]
 service="$(value service)"
 role="$(value role)"
@@ -104,13 +104,7 @@ else
   set_runtime_variable "$connection_variable" "$connection"
   unset connection
 fi
-assert_health() {
-  if [[ "$health_kind" == oidc ]]; then
-    jq -e --arg url "$public_url" '.issuer == ($url + "/realms/fullhouse") and (.jwks_uri | startswith($url + "/"))' >/dev/null
-  else
-    jq -e '.status == "ok"' >/dev/null
-  fi
-}
+assert_health() { "$helper" health "$repo"; }
 check_public() {
   local -a headers=()
   if [[ "$health_kind" == oidc ]]; then

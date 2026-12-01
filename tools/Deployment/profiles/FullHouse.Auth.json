@@ -27,5 +27,6 @@
   "portEnvironment": "AUTH_PORT",
   "networkEnvironment": "AUTH_DB_NETWORK",
   "originEnvironment": "AUTH_ORIGIN",
-  "databaseUser": "fullhouse_auth"
+  "databaseUser": "fullhouse_auth",
+  "healthIssuer": "https://auth.full-house.dev/realms/fullhouse"
 }
