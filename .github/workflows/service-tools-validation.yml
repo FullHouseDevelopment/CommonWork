@@ -6,9 +6,6 @@ on:
       heavy:
         type: boolean
         default: false
-      rehearse_consumer:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -21,6 +18,8 @@ jobs:
   tools:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      rehearse: ${{ steps.profile.outputs.rehearse }}
     steps:
       - name: Require immutable tooling ref
         env:
@@ -41,6 +40,19 @@ jobs:
       - name: Integration tests
         if: inputs.heavy
         run: dotnet test tests/Integration/Integration.csproj --configuration Release
+      - name: Select rehearsal strategy from reviewed service profile
+        id: profile
+        if: inputs.heavy
+        env:
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          profile="$(tools/Deployment/bin/Release/net10.0/FullHouse.Deployment profile "$REPO")"
+          if [[ "$(jq -er .startMode <<< "$profile")" == migrate ]]; then
+            echo 'rehearse=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'rehearse=false' >> "$GITHUB_OUTPUT"
+          fi
       - name: Shell syntax
         run: |
           for script in deploy/*.sh; do bash -n "$script"; done
@@ -48,7 +60,7 @@ jobs:
   rehearsal:
     name: Disposable consumer deployment rehearsal
     needs: tools
-    if: inputs.heavy && inputs.rehearse_consumer
+    if: inputs.heavy && needs.tools.outputs.rehearse == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
