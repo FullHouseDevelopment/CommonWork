@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Contract tests: real archive/signature verifier, isolated filesystem and
-# simulated Docker/HTTPS. Never calls Docker or the network.
+# simulated Docker mutations/HTTPS, with the real Compose configuration renderer.
+# No Docker containers, images or network operations are performed.
 set -euo pipefail
 source_dir="$(realpath "$1")"
 [[ "$(id -u)" == 0 ]]
+real_docker="$(command -v docker)"
+"$real_docker" compose version
 fixture="$(mktemp -d)"
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir "$fixture/tools" "$fixture/bin" "$fixture/keys"
@@ -33,17 +36,12 @@ case "$1" in
       case "$arg" in
         config)
           [[ "$TEST_FAIL" != pre ]] || exit 1
-          if [[ "$*" == *--format* ]]; then
-            if [[ "$TEST_SERVICE" == auth ]]; then
-              jq -n --arg project "$prefix" --arg role "$role" --arg source "$TEST_ROOT/releases/v1.2.3-$(printf 'a%.0s' {1..40})/keycloak/fullhouse-realm.json" \
-                --arg url "$KC_DB_URL" --arg user "$KC_DB_USERNAME" --arg password "$KC_DB_PASSWORD" \
-                '{name:$project,services:{($role):{image:"fullhouse-auth-keycloak:v1.2.3",pull_policy:"never",command:["start","--import-realm"],environment:{KC_DB:"postgres",KC_HOSTNAME:"https://auth.full-house.dev",KC_DB_URL:$url,KC_DB_USERNAME:$user,KC_DB_PASSWORD:$password},ports:[{target:8080,published:"8082",host_ip:"127.0.0.1",protocol:"tcp"}],networks:{"auth-db":null},volumes:[{type:"bind",source:$source,target:"/opt/keycloak/data/import/fullhouse-realm.json",read_only:true}]}},networks:{"auth-db":{name:"fullhouse-backend",external:true}}}'
-            else
-              jq -n --arg project "$prefix" --arg role "$role" --arg connection "$ConnectionStrings__Billing" \
-                '{name:$project,services:{($role):{image:"fullhouse-billing:v1.2.3",pull_policy:"never",environment:{ConnectionStrings__Billing:$connection,Billing__Issuer:"https://auth.full-house.dev/realms/fullhouse",ASPNETCORE_URLS:"http://+:8080"},ports:[{target:8080,published:"8083",host_ip:"127.0.0.1",protocol:"tcp"}],networks:{"billing-db":null},read_only:true,tmpfs:["/tmp"],security_opt:["no-new-privileges:true"],cap_drop:["ALL"]}},networks:{"billing-db":{name:"fullhouse-backend",external:true}}}'
-            fi
+          if [[ "$TEST_FAIL" == policy ]]; then
+            "$TEST_DOCKER" "$@" | jq --arg role "$role" '.services[$role].privileged = true'
+          else
+            "$TEST_DOCKER" "$@"
           fi
-          exit 0 ;;
+          exit ;;
         ps) echo test-container; exit 0 ;;
         stop) exit 0 ;;
         run|up) [[ "$TEST_FAIL" != post ]]; exit ;;
@@ -81,11 +79,69 @@ for repo in FullHouse.Auth FullHouse.Billing; do
   fi
   assets="$fixture/$service-assets"
   mkdir -p "$assets/tree/$repo"
-  printf 'services: {}\n' > "$assets/tree/$repo/$compose"
   if [[ "$service" == auth ]]; then
     mkdir "$assets/tree/$repo/keycloak"
     echo '{}' > "$assets/tree/$repo/keycloak/fullhouse-realm.json"
-    printf 'services: {}\n' > "$assets/tree/$repo/compose.bootstrap.yml"
+    cat > "$assets/tree/$repo/$compose" <<'YAML'
+name: fullhouse-auth
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:fixture
+    command: [start, --import-realm]
+    restart: unless-stopped
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: ${KC_DB_URL:?}
+      KC_DB_USERNAME: ${KC_DB_USERNAME:?}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?}
+      KC_HOSTNAME: ${AUTH_ORIGIN:?}
+      KC_HTTP_ENABLED: 'true'
+    ports:
+      - target: 8080
+        published: "${AUTH_PORT:-8082}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes:
+      - ./keycloak/fullhouse-realm.json:/opt/keycloak/data/import/fullhouse-realm.json:ro
+    networks: [auth-db]
+    healthcheck:
+      test: [CMD, /bin/true]
+      interval: 15s
+networks:
+  auth-db:
+    external: true
+    name: ${AUTH_DB_NETWORK:-fullhouse-backend}
+YAML
+    cat > "$assets/tree/$repo/compose.bootstrap.yml" <<'YAML'
+services:
+  keycloak:
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?}
+YAML
+  else
+    cat > "$assets/tree/$repo/$compose" <<'YAML'
+services:
+  billing:
+    build: .
+    env_file: ${BILLING_ENV_FILE:-.env}
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+    ports:
+      - "127.0.0.1:${BILLING_PORT:-8083}:8080"
+    networks: [billing-db]
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+networks:
+  billing-db:
+    external: true
+    name: ${BILLING_DB_NETWORK:-billing-private}
+YAML
   fi
   tar -czf "$assets/$repo-$tag-deployment.tar.gz" -C "$assets/tree" "$repo"
   rm -rf "$assets/tree"
@@ -94,25 +150,25 @@ for repo in FullHouse.Auth FullHouse.Billing; do
   printf 'tag=%s\ncommit=%s\ntag_object=%s\nservice_only=true\n' "$tag" "$sha" "$obj" > "$assets/release-identity.txt"
   (cd "$assets" && sha256sum -- * > SHA256SUMS && openssl dgst -sha256 -sign "$fixture/keys/private.pem" -out SHA256SUMS.sig SHA256SUMS)
   tar -cf "$fixture/$service.tar" -C "$assets" SHA256SUMS SHA256SUMS.sig images.json release-identity.txt "$repo-$tag-deployment.tar.gz" "$repo-$tag-images.tar.gz"
-  for scenario in pre post success; do
+  for scenario in pre policy post success; do
     root="$fixture/$service-$scenario"
     mkdir -m 700 "$root"
     : > "$root/runtime.env"
     printf 'PGHOST=db\nPGPORT=5432\nPGDATABASE=%s\nPGUSER=%s\nPGPASSWORD=%064d\nPGSSLMODE=require\n' "$database" "$database" 1 > "$root/database.env"
     cp "$fixture/keys/public.pem" "$root/release-signing.pub.pem"
-    : > "$root/bootstrap.env"
+    printf 'KC_BOOTSTRAP_ADMIN_USERNAME=fixture\nKC_BOOTSTRAP_ADMIN_PASSWORD=fixture\n' > "$root/bootstrap.env"
     chmod 600 "$root/"*.env "$root/release-signing.pub.pem"
     trace="$fixture/$service-$scenario.trace"
     run_receiver() {
       # New shell: do not invoke the receiver function directly in an if/||,
       # which would disable errexit in the function.
       env PATH="$fixture/bin:$PATH" TEST_REPO="$repo" TEST_ROLE="$role" TEST_SERVICE="$service" \
-        TEST_ROOT="$root" TEST_TRACE="$trace" TEST_FAIL="$scenario" \
+        TEST_ROOT="$root" TEST_TRACE="$trace" TEST_FAIL="$scenario" TEST_DOCKER="$real_docker" \
         bash -c 'source "$1"; receive "$2" "$3"' _ "$fixture/tools/receive.sh" "$repo" "$root" < "$fixture/$service.tar"
     }
     candidate="$root/releases/$tag-$sha"
     case "$scenario" in
-      pre)
+      pre|policy)
         if run_receiver; then echo 'Preflight failure accepted' >&2; exit 1; fi
         test ! -e "$candidate"
         test ! -e "$root/RECOVERY_REQUIRED"

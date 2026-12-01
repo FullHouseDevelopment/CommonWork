@@ -64,7 +64,7 @@ jobs:
             if SSH_ORIGINAL_COMMAND='invalid' bash "$fixture/receive.sh" "$service" 2>"$fixture/error"; then exit 1; fi
             grep -qx 'Invalid deployment request' "$fixture/error"
           done
-      - name: Exercise receiver lifecycle with signed fixtures and simulated dependencies
+      - name: Exercise signed receiver lifecycle with real Compose rendering and simulated mutations
         run: sudo bash tests/receiver-lifecycle.sh "$GITHUB_WORKSPACE"
       - name: Validate workflow policy
         uses: ./.github/actions/workflow-policy
