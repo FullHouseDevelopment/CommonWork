@@ -461,7 +461,7 @@ sudoedit /etc/fullhouse/backup-recipient
 sudo chmod 0600 /etc/fullhouse/backup-recipient
 ~~~
 
-Install the following as /usr/local/sbin/fullhouse-db-backup, root-owned 0750. It uses local peer authentication, PostgreSQL 18 tools and only encrypted output on persistent storage; test on the actual host.
+Run sudoedit /usr/local/sbin/fullhouse-db-backup and paste the following script, then sudo chown root:root /usr/local/sbin/fullhouse-db-backup and sudo chmod 0750 /usr/local/sbin/fullhouse-db-backup. It uses local peer authentication, PostgreSQL 18 tools and only encrypted output on persistent storage; test on the actual host.
 
 ~~~bash
 #!/usr/bin/env bash
@@ -482,7 +482,7 @@ mv -- "$tmp" "$dest/$stamp"
 trap - EXIT
 ~~~
 
-Install a root-owned /etc/systemd/system/fullhouse-db-backup.service:
+Run sudoedit /etc/systemd/system/fullhouse-db-backup.service and paste:
 
 ~~~ini
 [Unit]
@@ -495,7 +495,7 @@ Type=oneshot
 ExecStart=/usr/local/sbin/fullhouse-db-backup
 ~~~
 
-And /etc/systemd/system/fullhouse-db-backup.timer:
+Run sudoedit /etc/systemd/system/fullhouse-db-backup.timer and paste:
 
 ~~~ini
 [Unit]
@@ -520,23 +520,37 @@ sudo ls -l /var/backups/fullhouse
 
 Set up an independently authenticated off-host transfer on each successful backup, with restricted upload or pull credentials, retention/immutability and alerts for stale/missing backups. The destination is intentionally not hardcoded: no approved backup provider or credentials have been supplied. Until configured and verified, the above timer is **local only**, not disaster recovery. Do not prune local or receiver backups until off-host integrity and retention are confirmed; monitor disk capacity and backup failure. Back up separately the operator inventory, runtime secrets, tunnel and release configuration through an approved encrypted secret backup process; preserve the independently trusted signing public keys and approved releases.
 
-On a disposable isolated PostgreSQL 18 instance, decrypt each archive with the offline key, inspect pg_restore --list, restore into a fresh test database with appropriate test roles, and use pg_restore --exit-on-error (or reviewed role/ownership remapping). Inspect globals SQL before applying it; never replay cluster-wide globals blindly into an existing cluster. Verify Auth accounts/realm keys and Billing migration history, subscriptions and event IDs with application-level tests. Record restore duration and latest successful recovery point; destroy test secrets/data securely afterwards. Do not restore production databases into an internet-exposed rehearsal environment.
+Example restore drill on a trusted isolated workstation with PostgreSQL 18 client, Docker and age. Transfer only encrypted backups to this machine via your approved backup transport. Use a private directory and avoid keeping decrypted dumps at rest:
+
+~~~bash
+umask 077
+BACKUP_DIR=REPLACE_WITH_ENCRYPTED_BACKUP_DIRECTORY
+AGE_KEY=REPLACE_WITH_OFFLINE_KEY_PATH
+age -d -i "$AGE_KEY" "$BACKUP_DIR/fullhouse_auth.dump.age" | pg_restore --list
+age -d -i "$AGE_KEY" "$BACKUP_DIR/fullhouse_billing.dump.age" | pg_restore --list
+~~~
+
+Create a disposable PostgreSQL 18 container (review the image first), with no published port and no connection to production. Create a temporary env file with an independent random POSTGRES_PASSWORD; chmod 600, never commit it. Then:
+
+~~~bash
+sudo docker run --rm -d --name fullhouse-restore-drill --network none --env-file ./restore-drill.env postgres:18.7
+sudo docker exec fullhouse-restore-drill pg_isready -U postgres
+sudo docker exec fullhouse-restore-drill createdb -U postgres auth_restore
+sudo docker exec fullhouse-restore-drill createdb -U postgres billing_restore
+set -o pipefail
+age -d -i "$AGE_KEY" "$BACKUP_DIR/fullhouse_auth.dump.age" | sudo docker exec -i fullhouse-restore-drill pg_restore -U postgres -d auth_restore --no-owner --no-privileges --exit-on-error
+age -d -i "$AGE_KEY" "$BACKUP_DIR/fullhouse_billing.dump.age" | sudo docker exec -i fullhouse-restore-drill pg_restore -U postgres -d billing_restore --no-owner --no-privileges --exit-on-error
+sudo docker exec fullhouse-restore-drill psql -U postgres -d auth_restore -c '\\dt'
+sudo docker exec fullhouse-restore-drill psql -U postgres -d billing_restore -c '\\dt'
+~~~
+
+This is a data/archive restoration drill, not production role/permission acceptance. Review expected schema and application-specific data without dumping sensitive rows. After testing, stop the disposable container, verify its temporary data storage has been removed, and delete the temporary credential file. Full restoration must also rehearse correct roles/ownership and application behavior. Inspect globals SQL before applying it; never replay cluster-wide globals blindly into an existing cluster. Verify Auth accounts/realm keys and Billing migration history, subscriptions and event IDs with application-level tests. Record restore duration and latest successful recovery point; destroy test secrets/data securely afterwards. Do not restore production databases into an internet-exposed rehearsal environment.
 
 ## 8. Prepare release branches and restricted host receivers
 
 Read [service-deployment.md](service-deployment.md) for the trust model, exact signing protocol, receiver validation and failure handling. Confirm both service repositories' reviewed main contains release/deploy workflows and an eligible annotated version tag generated by green main CI. If main is still a template, open and review develop-to-main promotion PRs first. No direct develop deployment. Auth and Billing may pin different immutable CommonWork commits; do not assume the latest main helper is compatible. Inspect both release.yml and deploy.yml in each reviewed service revision and require consistent pins within that service. Rehearse the exact installed helper and service release.
 
-**Workstation** with .NET 10: clone CommonWork and the service repos in a trusted workspace. For each service, check out its reviewed CommonWork pin, then build:
-
-~~~bash
-git checkout --detach REVIEWED_COMMONWORK_SHA
-dotnet publish tools/Deployment/Deployment.csproj -c Release -r linux-x64 --self-contained true -o artifacts/deployment-helper
-install -m 0755 deploy/receive.sh artifacts/deployment-helper/receive.sh
-~~~
-
-### Exact workstation checkout, build and transfer
-
-The short build above illustrates the protocol; use the following complete sequence instead. Verify .NET 10 SDK using dotnet --list-sdks; authenticate Git to the repositories on the workstation only.
+### Exact workstation checkout, build and transfer Verify .NET 10 SDK using dotnet --list-sdks; authenticate Git to the repositories on the workstation only.
 
 ~~~bash
 umask 077
@@ -617,9 +631,12 @@ for svc in auth billing; do
 done
 ~~~
 
-These commands are first-time only; do not truncate existing authorized_keys on repeat. On the workstation generate separate noninteractive CI keys, stored securely:
+These commands are first-time only; do not truncate existing authorized_keys on repeat. On the workstation generate separate noninteractive CI keys, stored securely in a single private directory. Use this same directory for section 9 and the SSH tests:
 
 ~~~bash
+mkdir -p ~/fullhouse-vps-provisioning/keys
+chmod 700 ~/fullhouse-vps-provisioning/keys
+cd ~/fullhouse-vps-provisioning/keys
 umask 077
 ssh-keygen -t ed25519 -N '' -f auth-deploy
 ssh-keygen -t ed25519 -N '' -f billing-deploy
@@ -688,6 +705,7 @@ First request must reach the forced receiver and reject id, not execute it; seco
 For each service create separate signing keys on the trusted workstation:
 
 ~~~bash
+cd ~/fullhouse-vps-provisioning/keys
 umask 077
 for svc in auth billing; do
     openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$svc-signing.pem"
@@ -869,7 +887,7 @@ Never use this bootstrap file to recover an existing realm. For existing realm c
 
 ## 12. Publish and deploy Auth
 
-Read Auth's controlled deployment guide, not its legacy local/manual Compose examples. Review CI, exact tag, image security and disposable rehearsal results. With DEPLOY_ENABLED=false, dispatch **Publish selected release** on main, tag=actual annotated vMAJOR.MINOR.PATCH, dry_run=true, service_only=true (unless deliberately publishing eligible SDK packages). Review the results and complete the acceptance gates in the shared guide. Dispatch again with dry_run=false, approve the protected release and confirm the signed artifacts exist. Do not overwrite immutable releases.
+Read Auth's controlled deployment guide, not its legacy local/manual Compose examples. Review CI, exact tag, image security and disposable rehearsal results. With DEPLOY_ENABLED=false, open [Auth Actions](https://github.com/FullHouseDevelopment/FullHouse.Auth/actions) → Publish selected release → Run workflow. Select branch main, enter the actual annotated vMAJOR.MINOR.PATCH tag, check dry_run and service_only (unless deliberately publishing eligible SDK packages), then click Run workflow. If the workflow is absent from the default branch, finish the reviewed promotion first. Do not choose an arbitrary tag. Review the results and complete the acceptance gates in the shared guide. Dispatch again with dry_run=false, approve the protected release and confirm the signed artifacts exist. Do not overwrite immutable releases.
 
 Only after operator provisioning review, backup restoration and applicable rehearsal evidence: set DEPLOY_ENABLED=true in production, dispatch **Deploy published service** on main with the published tag and target=production, approve. The receiver manages image loading, database backup, startup and health checks. Do not manually pull, build or migrate in parallel. On a failed or timed-out deployment inspect host state and RECOVERY_REQUIRED before retry.
 
@@ -906,9 +924,9 @@ PGSSLMODE=require
 
 Then sudoedit /srv/fullhouse/billing/runtime.env and fill the runtime template below after obtaining Stripe values. Remove ConnectionStrings__Billing from runtime.env.
 
-In Stripe sandbox create a fixed recurring price per product/plan; configure the hosted portal for payment-method management and end-of-period cancellation only. Register HTTPS webhook https://billing.full-house.dev/v1/webhooks/stripe and obtain the endpoint-specific signing secret. Configure checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, applicable customer.subscription and invoice events listed in the reviewed Billing README. Check the compatible API version. No live keys, real payments, arbitrary client-provided return URLs or wildcard clients.
+In https://dashboard.stripe.com/ select the intended sandbox (confirm that test mode is active). Open Product catalogue → Add product; create the approved product and a fixed recurring price in the intended currency/interval, save and record price_... . In Developers/API keys (or Workbench/API keys), obtain the sandbox secret key (sk_test_...). In Settings → Billing → Customer portal, enable payment-method management and end-of-period cancellation only; disable plan switching, trials, promotions and immediate cancellation. In Workbench → Webhooks/Event destinations → Add destination, select account events, choose webhook endpoint and enter https://billing.full-house.dev/v1/webhooks/stripe. Save the endpoint-specific signing secret (whsec_...) to the password manager; it is not the Stripe CLI listener secret. Keep live mode untouched. Configure checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.async_payment_failed, applicable customer.subscription and invoice events listed in the reviewed Billing README. Check the compatible API version. No live keys, real payments, arbitrary client-provided return URLs or wildcard clients.
 
-Create an approved distinct OIDC client for the first application. Exact issuer, audience fullhouse-billing, requested billing.read/billing.write as appropriate, exact client ID and callback allowlist; use access tokens, not ID tokens. Public clients have no secret, use PKCE S256 and must not be granted unnecessary write scope. Follow Auth's consumer contract.
+In the secured Keycloak admin console choose realm fullhouse → Clients → Create client → OpenID Connect. Enter the exact client ID that will be in the Billing product's Clients list. For confidential backend apps enable client authentication and save the unique secret only in its server-side secret store; for browser/native apps disable client authentication. Enable Standard flow only; disable implicit/direct grants and service accounts; require PKCE S256. Set exact approved redirect/logout URLs and web origins (no wildcard). Under Client scopes attach only the approved optional billing.read and, for authorized confidential clients, billing.write scopes; verify the existing audience mapper supplies fullhouse-billing when requested. Disable Full scope allowed. Use access tokens, not ID tokens, and verify iss, aud, sub, azp and scope via cryptographic token validation. Follow the reviewed Auth consumer contract.
 
 File /srv/fullhouse/billing/runtime.env (example one product; use real approved values):
 
