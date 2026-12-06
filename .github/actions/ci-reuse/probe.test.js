@@ -37,12 +37,12 @@ async function fixture(options = {}) {
   fs.writeFileSync(eventPath, JSON.stringify({ pull_request: { number: 19,
     head: { sha: current }, base: { sha: base, ref: 'develop' }, draft: false } }));
   const env = { GITHUB_REPOSITORY: repo, GITHUB_EVENT_NAME: 'pull_request',
-    GITHUB_EVENT_PATH: eventPath, INPUT_WORKFLOW: 'ci-develop.yml', GITHUB_RUN_ID: '999' };
+    GITHUB_EVENT_PATH: eventPath, INPUT_WORKFLOW: options.workflow || 'ci-develop.yml', GITHUB_RUN_ID: '999' };
   const pr = { number: 19, head: { sha: current, ref: 'feature/work' },
     base: { sha: base, ref: 'develop', repo: { full_name: repo } } };
   const run = { id: 250, head_sha: previous, status: options.status || 'completed',
     conclusion: options.result || 'success',
-    event: 'pull_request', path: '.github/workflows/ci-develop.yml',
+    event: 'pull_request', path: '.github/workflows/' + (options.workflow || 'ci-develop.yml'),
     head_branch: 'feature/work',
     pull_requests: options.missingPrMetadata ? [] : [{ number: options.prNumber || 19,
       base: { sha: options.baseSha || base, ref: 'develop' } }] };
@@ -100,4 +100,13 @@ test('empty GitHub run PR metadata can be verified via associated commit', async
 });
 test('base branch movement invalidates old CI results', async () => {
   assert.equal((await fixture({ movedBase: true })).decisions.python, false);
+});
+
+test('yaml workflow identifier preserves exact same-PR proof', async () => {
+  assert.equal((await fixture({ workflow: 'ci-pipeline.yaml' })).decisions.python, true);
+});
+test('workflow identifiers cannot be paths or use arbitrary extensions', async () => {
+  for (const workflow of ['../ci.yml', 'dir/ci.yaml', 'ci.yaml.bak', 'ci.json']) {
+    await assert.rejects(fixture({ workflow }), /Invalid repo, PR, or trusted workflow identifier/);
+  }
 });

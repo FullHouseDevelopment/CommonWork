@@ -53,7 +53,7 @@ async function probe(env, get) {
   const prNumber = event.pull_request?.number;
   const workflow = env.INPUT_WORKFLOW;
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || '') ||
-      !Number.isInteger(prNumber) || !/^[a-z0-9-]+\.yml$/.test(workflow || '')) {
+      !Number.isInteger(prNumber) || !/^[a-z0-9-]+\.ya?ml$/.test(workflow || '')) {
     throw Error('Invalid repo, PR, or trusted workflow identifier');
   }
   const root = '/repos/' + repo;
