@@ -1,0 +1,14 @@
+name: Generated file policy
+description: Detect tracked build and cache artifacts without modifying the checkout.
+inputs:
+  additional-paths:
+    description: Newline-separated exact repository-relative generated paths to reject.
+    required: false
+    default: ''
+  allowed-paths:
+    description: Newline-separated exact repository-relative exceptions, such as intentional fixtures.
+    required: false
+    default: ''
+runs:
+  using: node24
+  main: index.js
