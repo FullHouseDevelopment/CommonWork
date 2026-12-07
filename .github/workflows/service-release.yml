@@ -2,6 +2,10 @@ name: Shared selected service release
 
 on:
   workflow_call:
+    secrets:
+      RELEASE_SIGNING_PRIVATE_KEY:
+        description: Signing key from the caller's protected release environment
+        required: true
     inputs:
       tag:
         required: true
@@ -207,7 +211,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ -n "$RELEASE_SIGNING_PRIVATE_KEY" ]]
+          if [[ -z "$RELEASE_SIGNING_PRIVATE_KEY" ]]; then
+            echo '::error::RELEASE_SIGNING_PRIVATE_KEY is unavailable. Configure it in the caller repository release environment and pass it by name in the calling workflow.'
+            exit 1
+          fi
           umask 077
           key="$(mktemp)"
           trap 'rm -f "$key"' EXIT

@@ -2,6 +2,13 @@ name: Shared protected service promotion
 
 on:
   workflow_call:
+    secrets:
+      DEPLOY_SSH_KEY:
+        description: Restricted SSH private key from the caller production environment
+        required: true
+      DEPLOY_KNOWN_HOSTS:
+        description: Pinned SSH host keys from the caller production environment
+        required: true
     inputs:
       tag:
         required: true
@@ -115,7 +122,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$DEPLOY_ENABLED" == true && -n "$SSH_KEY" && -n "$KNOWN_HOSTS" && -n "$RELEASE_SIGNING_PUBLIC_KEY" ]]
+          if [[ "$DEPLOY_ENABLED" != true ]]; then
+            echo '::error::Production deployment is disabled (DEPLOY_ENABLED).'
+            exit 1
+          fi
+          if [[ -z "$SSH_KEY" || -z "$KNOWN_HOSTS" ]]; then
+            echo '::error::DEPLOY_SSH_KEY or DEPLOY_KNOWN_HOSTS is unavailable. Configure both in the caller production environment and pass them by name.'
+            exit 1
+          fi
+          if [[ -z "$RELEASE_SIGNING_PUBLIC_KEY" ]]; then
+            echo '::error::RELEASE_SIGNING_PUBLIC_KEY is missing from the production environment.'
+            exit 1
+          fi
           [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
           [[ "$SSH_PORT" =~ ^[1-9][0-9]{0,4}$ ]] && (( SSH_PORT <= 65535 ))
           repo="${GH_REPO##*/}"
