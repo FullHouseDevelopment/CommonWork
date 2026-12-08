@@ -46,7 +46,7 @@ case "$1" in
         stop) exit 0 ;;
         run|up)
           if [[ "$TEST_REPO" == FullHouse.Auth ]]; then
-            realm_file="$TEST_ROOT/releases/v1.2.3-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/keycloak/fullhouse-realm.json"
+            realm_file="$TEST_CANDIDATE/keycloak/fullhouse-realm.json"
             [[ "$(stat -c '%u:%g:%a' "$realm_file")" == 0:0:644 ]]
           fi
           [[ "$TEST_FAIL" != post ]]; exit ;;
@@ -168,7 +168,7 @@ YAML
       # New shell: do not invoke the receiver function directly in an if/||,
       # which would disable errexit in the function.
       env PATH="$fixture/bin:$PATH" TEST_REPO="$repo" TEST_ROLE="$role" TEST_SERVICE="$service" \
-        TEST_ROOT="$root" TEST_TRACE="$trace" TEST_FAIL="$scenario" TEST_DOCKER="$real_docker" \
+        TEST_ROOT="$root" TEST_CANDIDATE="$candidate" TEST_TRACE="$trace" TEST_FAIL="$scenario" TEST_DOCKER="$real_docker" \
         bash -c 'source "$1"; receive "$2" "$3"' _ "$fixture/tools/receive.sh" "$repo" "$root" < "$fixture/$service.tar"
     }
     candidate="$root/releases/$tag-$sha"
