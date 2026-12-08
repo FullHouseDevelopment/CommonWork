@@ -44,7 +44,12 @@ case "$1" in
           exit ;;
         ps) echo test-container; exit 0 ;;
         stop) exit 0 ;;
-        run|up) [[ "$TEST_FAIL" != post ]]; exit ;;
+        run|up)
+          if [[ "$TEST_REPO" == FullHouse.Auth ]]; then
+            realm_file="$TEST_ROOT/releases/v1.2.3-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/keycloak/fullhouse-realm.json"
+            [[ "$(stat -c '%u:%g:%a' "$realm_file")" == 0:0:644 ]]
+          fi
+          [[ "$TEST_FAIL" != post ]]; exit ;;
       esac
     done
     exit 1 ;;
@@ -194,6 +199,17 @@ YAML
       success)
         run_receiver
         test "$(readlink -f "$root/current")" = "$candidate"
+        for file in runtime.env database.env bootstrap.env release-signing.pub.pem; do
+          [[ "$(stat -c '%u:%a' "$root/$file")" == 0:600 ]]
+        done
+        [[ "$(stat -c '%u:%a' "$root")" == 0:700 ]]
+        [[ "$(stat -c '%u:%a' "$candidate")" == 0:700 ]]
+        if [[ "$service" == auth ]]; then
+          [[ "$(stat -c '%u:%g:%a' "$candidate/keycloak/fullhouse-realm.json")" == 0:0:644 ]]
+          [[ "$(stat -c '%a' "$candidate/keycloak")" == 700 ]]
+          [[ "$(stat -c '%a' "$candidate/$compose")" == 600 ]]
+          printf '{}\n' | cmp - "$candidate/keycloak/fullhouse-realm.json"
+        fi
         test -s "$root/history/$tag-$sha"
         test ! -e "$root/RECOVERY_REQUIRED"
         test "$(find "$root/backups" -name '*.dump' | wc -l)" -eq 1
