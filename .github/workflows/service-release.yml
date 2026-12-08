@@ -162,9 +162,7 @@ jobs:
           export LC_ALL=C
           (cd "$out" && sha256sum -- * > SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
           dotnet run --project "$tool" --configuration Release --no-launch-profile -- verify "$out" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT" "$SERVICE_ONLY"
-          if [[ "$(jq -er .startMode <<< "$profile")" == migrate ]]; then
-            sudo bash "$GITHUB_WORKSPACE/shared/deploy/rehearse-bundle.sh" "$GITHUB_WORKSPACE/shared" "$PWD" "$out" "$repo" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT"
-          fi
+          sudo bash "$GITHUB_WORKSPACE/shared/deploy/rehearse-bundle.sh" "$GITHUB_WORKSPACE/shared" "$PWD" "$out" "$repo" "$TAG" "$SOURCE_SHA" "$TAG_OBJECT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: release-candidate

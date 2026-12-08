@@ -4,7 +4,7 @@ set -euo pipefail
 shared="$(realpath "$1")"
 source_dir="$(realpath "$2")"
 repo="${GH_REPO##*/}"
-[[ "$repo" == FullHouse.Billing ]]
+[[ "$repo" == FullHouse.Billing || "$repo" == FullHouse.Auth ]]
 cd "$source_dir"
 export SOURCE_SHA="$(git rev-parse HEAD)"
 tag=v0.0.0
