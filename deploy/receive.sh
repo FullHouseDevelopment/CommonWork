@@ -153,6 +153,14 @@ cp "$assets/images.json" "$assets/release-identity.txt" "$candidate/"
 test ! -e "$assets/$repo/deploy.override.yml"
 test ! -e "$assets/$repo/.env"
 if [[ "$start_mode" == keycloak ]]; then
+  # The verified realm template contains configuration, not runtime secrets.
+  # Keycloak runs as a non-root user and reads it through a read-only bind mount.
+  # Keep the release directory private; grant read access only to this file.
+  realm_file="$candidate/keycloak/fullhouse-realm.json"
+  test -f "$realm_file"
+  test ! -L "$realm_file"
+  [[ "$(stat -c '%u:%g' "$realm_file")" == 0:0 ]]
+  chmod 0644 "$realm_file"
   if [[ -n "$previous" ]]; then
     cmp "$previous/keycloak/fullhouse-realm.json" "$candidate/keycloak/fullhouse-realm.json" || { echo 'Realm migration requires explicit operator reconciliation.' >&2; exit 1; }
   else
