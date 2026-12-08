@@ -27,7 +27,13 @@ if docker network inspect "$network" >/dev/null 2>&1; then echo 'Rehearsal requi
 [[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]]
 root="$(mktemp -d)"
 fixture="$(mktemp -d)"
-db="fullhouse-rehearsal-$"
+if [[ "$start_mode" == migrate ]]; then
+  db="fullhouse-billing-rehearsal-$$"
+  db_alias=billing-fixture-db
+else
+  db="fullhouse-auth-rehearsal-$$"
+  db_alias=auth-fixture-db
+fi
 network_owned=false
 cleanup() {
   local result=$?
@@ -56,20 +62,23 @@ password="$(openssl rand -hex 32)"
 if [[ "$start_mode" == migrate ]]; then
   grep -vE '^(ConnectionStrings__Billing|BILLING_DB_NETWORK|BILLING_PORT|Billing__Issuer)=' "$source_dir/.env.example" > "$root/runtime.env"
 else
-  # Only synthetic credentials. Include legacy local client settings for
-  # older Auth tags that still require them; no production secrets or SMTP.
-  grep -E '^(WEB_REDIRECT_URI|WEB_LOGOUT_URI|WEB_ORIGIN|PUBLIC_REDIRECT_URI|PUBLIC_LOGOUT_URI|PUBLIC_ORIGIN)=' "$source_dir/.env.example" > "$root/runtime.env" || [[ $? == 1 ]]
-  printf 'WEB_CLIENT_SECRET=%s\nSMTP_HOST=\nSMTP_FROM=no-reply@example.invalid\n' "$(openssl rand -hex 32)" >> "$root/runtime.env"
+  # Current production Auth must start without any consumer client settings.
+  # Older tags with the legacy Compose contract still need synthetic clients.
+  printf 'SMTP_HOST=\nSMTP_FROM=no-reply@example.invalid\n' > "$root/runtime.env"
+  if grep -q 'WEB_CLIENT_SECRET:' "$source_dir/compose.production.yml"; then
+    grep -E '^(WEB_REDIRECT_URI|WEB_LOGOUT_URI|WEB_ORIGIN|PUBLIC_REDIRECT_URI|PUBLIC_LOGOUT_URI|PUBLIC_ORIGIN)=' "$source_dir/.env.example" >> "$root/runtime.env"
+    printf 'WEB_CLIENT_SECRET=%s\n' "$(openssl rand -hex 32)" >> "$root/runtime.env"
+  fi
   printf 'KC_BOOTSTRAP_ADMIN_USERNAME=rehearsal-admin\nKC_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$root/bootstrap.env"
 fi
-printf 'PGHOST=fixture-db\nPGPORT=5432\nPGDATABASE=%s\nPGUSER=%s\nPGPASSWORD=%s\nPGSSLMODE=disable\n' "$database" "$user" "$password" > "$root/database.env"
+printf 'PGHOST=%s\nPGPORT=5432\nPGDATABASE=%s\nPGUSER=%s\nPGPASSWORD=%s\nPGSSLMODE=disable\n' "$db_alias" "$database" "$user" "$password" > "$root/database.env"
 docker network create "$network" >/dev/null
 network_owned=true
 if [[ "$start_mode" == keycloak ]]; then
   gateway="$(docker network inspect "$network" --format '{{(index .IPAM.Config 0).Gateway}}')"
   printf 'PROXY_TRUSTED_ADDRESSES=%s/32\n' "$gateway" >> "$root/runtime.env"
 fi
-docker run --pull never --rm -d --name "$db" --network "$network" --network-alias fixture-db \
+docker run --pull never --rm -d --name "$db" --network "$network" --network-alias "$db_alias" \
   -e POSTGRES_DB="$database" -e POSTGRES_USER="$user" -e POSTGRES_PASSWORD="$password" "$backup" >/dev/null
 for attempt in {1..40}; do
   if docker exec "$db" pg_isready -h 127.0.0.1 -U "$user" -d "$database" >/dev/null 2>&1; then break; fi
