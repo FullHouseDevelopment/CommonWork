@@ -48,11 +48,9 @@ jobs:
         run: |
           set -euo pipefail
           profile="$(tools/Deployment/bin/Release/net10.0/FullHouse.Deployment profile "$REPO")"
-          if [[ "$(jq -er .startMode <<< "$profile")" == migrate ]]; then
-            echo 'rehearse=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'rehearse=false' >> "$GITHUB_OUTPUT"
-          fi
+          mode="$(jq -er .startMode <<< "$profile")"
+          [[ "$mode" == migrate || "$mode" == keycloak ]]
+          echo 'rehearse=true' >> "$GITHUB_OUTPUT"
       - name: Shell syntax
         run: |
           for script in deploy/*.sh; do bash -n "$script"; done
