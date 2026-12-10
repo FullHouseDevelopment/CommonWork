@@ -203,6 +203,11 @@ jobs:
         with:
           name: release-candidate
           path: ${{ runner.temp }}/release-candidate
+      - name: Set up Node for trusted npm publication
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Build trusted release tooling
         run: dotnet build shared/tools/Release/Release.csproj --configuration Release
       - name: Sign verified candidate using protected release key

@@ -70,7 +70,9 @@ def verify(directory, repo, version):
             if kind == "npm":
                 data = json.loads(metadata(path, "package/package.json"))
                 require(data["name"] == name and data["version"] == version and
-                        data["publishConfig"] == {"registry": REGISTRY, "access": "restricted"}, "Unexpected npm identity or registry")
+                        data["publishConfig"] == {"registry": REGISTRY, "access": "restricted"} and
+                        data.get("repository") == {"type": "git", "url": "git+https://github.com/" + repo + ".git",
+                                                   "directory": "sdk/typescript"}, "Unexpected npm identity, registry or source repository")
             else:
                 root = name.replace("-", "_") + "-" + version
                 member = root + (".dist-info/METADATA" if path.suffix == ".whl" else "/PKG-INFO")
@@ -81,12 +83,17 @@ def verify(directory, repo, version):
 def stage(directory, repo, version):
     source = Path.cwd()
     manifest = source / ".github/release/sdk-packages.json"
+    packages = profile(repo, version)
+    expected_kinds = {kind for kind, package_file in {
+        "python": source / "sdk/python/pyproject.toml",
+        "npm": source / "sdk/typescript/package.json",
+    }.items() if package_file.is_file()}
     if not manifest.exists():
+        require(not expected_kinds, "SDK package manifest required for selected tag")
         return
     selected = json.loads(manifest.read_text())
-    packages = profile(repo, version)
-    require(isinstance(selected, dict) and selected and all(kind in packages and name == packages[kind][0]
-            for kind, name in selected.items()), "Invalid SDK manifest")
+    require(isinstance(selected, dict) and selected and set(selected) == expected_kinds and
+            all(name == packages[kind][0] for kind, name in selected.items()), "Invalid or incomplete SDK manifest")
     with tempfile.TemporaryDirectory() as temp:
         dest = Path(temp)
         # Version stamping takes place in a private checkout. The deployment build sees the pristine tag.
