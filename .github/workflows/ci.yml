@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
     inputs:
       force_integration_tests:
@@ -21,6 +22,7 @@ concurrency:
 
 jobs:
   lean:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Lean shared-workflow validation
     runs-on: ubuntu-latest
     steps:
@@ -48,6 +50,8 @@ jobs:
           global_json_file: ''
           dotnet_version: '10.0.x'
           cache: 'false'
+      - name: Test SDK artifact identity and registry conflict handling
+        run: python3 -I tests/UnitTest/test_portable.py
       - name: Test shared release and deployment tooling
         run: dotnet test tests/UnitTest/UnitTest.csproj --configuration Release
       - name: Test package publication fixtures
