@@ -35,6 +35,8 @@ jobs:
           global_json_file: ''
           dotnet_version: '10.0.x'
           cache: 'false'
+      - name: SDK artifact identity and registry conflict handling
+        run: python3 -I tests/UnitTest/test_portable.py
       - name: Unit tests
         run: dotnet test tests/UnitTest/UnitTest.csproj --configuration Release
       - name: Integration tests
