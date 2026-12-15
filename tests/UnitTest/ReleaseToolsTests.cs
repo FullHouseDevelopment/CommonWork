@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Formats.Tar;
+using System.Text.Json;
 using FullHouse.Deployment;
 using System.IO.Compression;
 using FullHouse.Release;
@@ -149,6 +151,72 @@ public sealed class ReleaseToolsTests(string service, string role)
     {
         Assert.That(SdkArtifacts.Find("FullHouseDevelopment/Future.Service", "1.2.3"), Is.Null);
         Assert.That(() => SdkArtifacts.For("Future.Service", "1.2.3"), Throws.TypeOf<InvalidDataException>());
+    }
+
+    [TestCase("npm-denied")]
+    [TestCase("nuget-conflict")]
+    [TestCase("success")]
+    public async Task PublicationPreflightsAllRegistriesBeforeAnyWrite(string scenario)
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Ignore("Portable release tools run on Linux");
+        using var candidate = new TemporaryDirectory();
+        using var keys = new TemporaryDirectory();
+        using var rsa = RSA.Create(3072);
+        Candidate(candidate.Path, false);
+        var name = service == "FullHouse.Auth" ? "auth" : "billing";
+        var metadata = JsonSerializer.SerializeToUtf8Bytes(new {
+            name = $"@fullhousedevelopment/{name}", version = "1.2.3",
+            publishConfig = new { registry = "https://npm.pkg.github.com", access = "restricted" },
+            repository = new { type = "git", url = $"git+https://github.com/{Repo}.git", directory = "sdk/typescript" }
+        });
+        using (var file = File.Create(Path.Combine(candidate.Path, $"fullhousedevelopment-{name}-1.2.3.tgz")))
+        using (var gzip = new GZipStream(file, CompressionMode.Compress))
+        using (var writer = new TarWriter(gzip, TarEntryFormat.Ustar))
+        using (var data = new MemoryStream(metadata))
+            writer.WriteEntry(new UstarTarEntry(TarEntryType.RegularFile, "package/package.json") { DataStream = data });
+        Write(candidate.Path, "SHA256SUMS", ReleaseTools.Inventory(candidate.Path));
+        var privateKey = Path.Combine(keys.Path, "private.pem");
+        var publicKey = Path.Combine(keys.Path, "public.pem");
+        File.WriteAllText(privateKey, rsa.ExportPkcs8PrivateKeyPem());
+        ReleaseSignature.Sign(candidate.Path, privateKey, publicKey);
+        var events = new List<string>();
+        Command command = (_, args, _) =>
+        {
+            if (args[0] == "python3")
+            {
+                events.Add(args[3]);
+                return new(args[3] == "preflight-npm" && scenario == "npm-denied" ? 1 : 0, "");
+            }
+            if (args[1] == "api" && args[^1].Contains("/git/ref/"))
+                return new(0, JsonSerializer.Serialize(new { @object = new { type = "tag", sha = Obj } }));
+            if (args[1] == "api" && args[^1].Contains("/git/tags/"))
+                return new(0, JsonSerializer.Serialize(new { @object = new { type = "commit", sha = Sha } }));
+            if (args[1] == "api" && args[^1].Contains("/releases?")) return new(0, "[[]]");
+            if (args[1] == "api" && args[^1] == "repos/" + Repo) return new(0, "{\"private\":true}");
+            if (args[1] == "release" && args[2] == "create")
+            {
+                events.Add("release");
+                return new(0, "");
+            }
+            throw new AssertionException("Unexpected publisher command");
+        };
+        byte[]? remote = scenario == "nuget-conflict" ? [0] : null;
+        Task<byte[]?> Read(string path) { events.Add("read-nuget"); return Task.FromResult(remote); }
+        Task Push(string path) { events.Add("push-nuget"); remote = File.ReadAllBytes(path); return Task.CompletedTask; }
+        Task Publish() => ReleaseTools.Publish(candidate.Path, candidate.Path, Repo, Tag, Sha, Obj, "false",
+            command, Read, Push, publicKey);
+        if (scenario == "success")
+        {
+            await Publish();
+            Assert.That(events, Is.EqualTo(new[] { "preflight-npm", "read-nuget", "read-nuget",
+                "push-nuget", "read-nuget", "publish-npm", "release" }));
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(async () => await Publish());
+            Assert.That(events, Is.EqualTo(scenario == "npm-denied"
+                ? new[] { "preflight-npm" } : new[] { "preflight-npm", "read-nuget" }));
+        }
     }
 
     [TestCase("failed")]

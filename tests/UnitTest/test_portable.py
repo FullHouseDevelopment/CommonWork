@@ -8,6 +8,7 @@ from pathlib import Path
 import tarfile
 import tempfile
 import subprocess
+import shutil
 from urllib.error import HTTPError
 import unittest
 from unittest.mock import patch, Mock
@@ -154,6 +155,18 @@ PY
         self.archive(filename, "package/package.json", json.dumps(data).encode())
         with self.assertRaises(ValueError):
             sdk.verify(self.root, self.repo, self.version)
+
+    @unittest.skipUnless(shutil.which("npm"), "npm unavailable")
+    def test_real_npm_pack_is_accepted_offline(self):
+        package = self.root / "source"
+        package.mkdir()
+        (package / "package.json").write_text(json.dumps(self.npm_metadata()))
+        (package / "index.js").write_text("export const value = 42;")
+        subprocess.run(["npm", "pack", "--offline", "--ignore-scripts", "--pack-destination", str(self.root)],
+                       cwd=package, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _, (filename,) = self.profile["npm"]
+        self.assertTrue((self.root / filename).is_file())
+        sdk.verify(self.root, self.repo, self.version)
 
     def test_npm_metadata_mutations_are_isolated(self):
         _, (filename,) = self.profile["npm"]

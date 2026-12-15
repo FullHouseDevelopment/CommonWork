@@ -1,4 +1,4 @@
-"""Stage and verify the two services' Python/npm packages for selected releases."""
+"""Stage and verify registered portable Python/npm SDKs for selected releases."""
 
 import base64
 import hashlib
@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import time
+from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
@@ -22,9 +23,13 @@ import zipfile
 REGISTRY = "https://npm.pkg.github.com"
 
 
+class SdkPolicyError(ValueError):
+    """Only fixed, source-controlled policy messages may reach CI logs."""
+
+
 def require(condition, message):
     if not condition:
-        raise ValueError(message)
+        raise SdkPolicyError(message)
 
 
 def profile(repo, version):
@@ -228,5 +233,8 @@ if __name__ == "__main__":
             raise ValueError("Invalid mode")
     except Exception as error:
         # Keep server responses, package bodies, environment variables and credentials out of CI logs.
-        print("SDK artifact operation failed:", type(error).__name__, file=sys.stderr)
+        diagnostic = str(error) if isinstance(error, SdkPolicyError) else type(error).__name__
+        if isinstance(error, HTTPError):
+            diagnostic = f"Registry HTTP {error.code}; verify private package visibility and credentials"
+        print("SDK artifact operation failed:", diagnostic, file=sys.stderr)
         sys.exit(1)
