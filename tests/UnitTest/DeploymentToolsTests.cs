@@ -47,11 +47,12 @@ public sealed class DeploymentBundleTests(string repo, string role)
         };
     }
 
-    private void Verify(Dictionary<string, byte[]> assets, string? failure = null, string? source = null, string? obj = null, bool package = false)
+    private void Verify(Dictionary<string, byte[]> assets, string? failure = null, string? source = null, string? obj = null, bool package = false, IEnumerable<string>? sdkAssets = null)
     {
         using var temp = new TemporaryDirectory();
         var sums = string.Concat(assets.Select(pair => $"{Convert.ToHexStringLower(SHA256.HashData(pair.Value))}  {pair.Key}\n"));
         if (package) sums += new string('f',64) + "  Fixture.1.2.3.nupkg\n";
+        foreach (var sdk in sdkAssets ?? []) sums += new string('e',64) + "  " + sdk + "\n";
         var entries = assets.Select(pair => (pair.Key, (byte[]?)pair.Value)).ToList();
         var manifest = Encoding.UTF8.GetBytes(sums);
         entries.Add(("SHA256SUMS", manifest));
@@ -85,6 +86,50 @@ public sealed class DeploymentBundleTests(string repo, string role)
     [TestCase(false)]
     [TestCase(true)]
     public void ValidBundle(bool package) => Verify(Assets(package: package), package: package);
+
+    [TestCase("python")]
+    [TestCase("npm")]
+    [TestCase("both")]
+    public void UpgradedReceiverAcceptsSignedInventoryWithoutTransferringSdkAssets(string ecosystems)
+    {
+        var sdk = SdkArtifacts.For(Repo, Tag[1..]);
+        var extra = new List<string>();
+        if (ecosystems != "npm") extra.AddRange([sdk.Wheel, sdk.Source]);
+        if (ecosystems != "python") extra.Add(sdk.Npm);
+        Verify(Assets(package: true), package: true, sdkAssets: extra);
+    }
+
+    [TestCase("wheel-only")]
+    [TestCase("source-only")]
+    [TestCase("foreign-service")]
+    [TestCase("wrong-version")]
+    [TestCase("wrong-nuget-version")]
+    [TestCase("duplicate-nuget")]
+    [TestCase("unknown")]
+    public void ValidSignatureDoesNotAuthorizeUnexpectedSdkInventory(string scenario)
+    {
+        var sdk = SdkArtifacts.For(Repo, Tag[1..]);
+        var other = SdkArtifacts.For(Repo == "FullHouse.Auth" ? "FullHouse.Billing" : "FullHouse.Auth", Tag[1..]);
+        string[] extra = scenario switch
+        {
+            "wheel-only" => [sdk.Wheel],
+            "source-only" => [sdk.Source],
+            "foreign-service" => [other.Wheel, other.Source],
+            "wrong-version" => [SdkArtifacts.For(Repo, "9.9.9").Npm],
+            "wrong-nuget-version" => ["Fixture.9.9.9.nupkg"],
+            "duplicate-nuget" => ["fixture.1.2.3.nupkg"],
+            _ => ["unregistered.tar.gz"]
+        };
+        Assert.That(() => Verify(Assets(package: true), package: true, sdkAssets: extra), Throws.TypeOf<InvalidDataException>());
+    }
+
+    [Test]
+    public void ServiceOnlyAndClientReleaseInventoriesCannotBeConfused()
+    {
+        var sdk = SdkArtifacts.For(Repo, Tag[1..]);
+        Assert.That(() => Verify(Assets(), sdkAssets: [sdk.Npm]), Throws.TypeOf<InvalidDataException>());
+        Assert.That(() => Verify(Assets(package: true), sdkAssets: [sdk.Npm]), Throws.TypeOf<InvalidDataException>());
+    }
 
     [TestCase("signature")]
     [TestCase("missing-signature")]

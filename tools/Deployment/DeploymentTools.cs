@@ -88,9 +88,15 @@ public static class DeploymentTools
         // The sender verifies the complete release, but transfers only deployment files.
         var additional = checksums.Keys.Except(assets, StringComparer.Ordinal).ToArray();
         var sdk = SdkArtifacts.For(repo, tag[1..]);
-        Require(additional.All(n => n.EndsWith(".nupkg", StringComparison.Ordinal) || sdk.Contains(n)) &&
+        var nuget = additional.Where(n => n.EndsWith(".nupkg", StringComparison.Ordinal)).ToArray();
+        var packageSuffix = "." + tag[1..] + ".nupkg";
+        var serviceOnly = identity == prefix + "true\n";
+        Require(additional.All(n => nuget.Contains(n) || sdk.Contains(n)) &&
+            nuget.All(n => n.EndsWith(packageSuffix, StringComparison.Ordinal) &&
+                Matches(n[..^packageSuffix.Length], "[A-Za-z0-9_][A-Za-z0-9_.-]*")) &&
+            nuget.Distinct(StringComparer.OrdinalIgnoreCase).Count() == nuget.Length &&
             additional.Contains(sdk.Wheel) == additional.Contains(sdk.Source) &&
-            (additional.Length == 0) == (identity == prefix + "true\n"), "Unexpected checksum inventory");
+            (serviceOnly ? additional.Length == 0 : nuget.Length > 0), "Unexpected checksum inventory");
         foreach (var asset in assets)
         {
             var path = Path.Combine(destination, asset);
