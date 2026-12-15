@@ -167,8 +167,8 @@ public static class ReleaseTools
         var images = $"{service}-{tag}-images.tar.gz";
         var packages = paths.Where(p => p.EndsWith(".nupkg", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
         var expected = new HashSet<string>(packages.Select(p => Path.GetFileName(p)!), StringComparer.Ordinal) { "SHA256SUMS", "release-identity.txt", archive, images, "images.json" };
-        var names = FullHouse.Deployment.SdkArtifacts.For(service, tag[1..]);
-        var portable = paths.Select(p => Path.GetFileName(p)!).Where(names.Contains).ToArray();
+        var names = FullHouse.Deployment.SdkArtifacts.Find(repo, tag[1..]);
+        var portable = paths.Select(p => Path.GetFileName(p)!).Where(name => names?.Contains(name) == true).ToArray();
         if (portable.Length > 0)
         {
             Require(mode == "false", "Service-only release contains client artifacts");
@@ -221,15 +221,16 @@ public static class ReleaseTools
             value = target.RootElement.GetProperty("object");
             Require(value.GetProperty("type").GetString() == "commit" && value.GetProperty("sha").GetString() == sha, "Tag target changed");
         }
-        if (Directory.GetFiles(directory).Any(p => FullHouse.Deployment.SdkArtifacts.For(repo.Split('/')[^1], tag[1..]).Contains(Path.GetFileName(p))))
+        var names = FullHouse.Deployment.SdkArtifacts.Find(repo, tag[1..]);
+        var hasNpm = names is not null && File.Exists(Path.Combine(directory, names.Npm));
+        if (Directory.GetFiles(directory).Any(p => names?.Contains(Path.GetFileName(p)) == true))
         {
             using var visibility = JsonDocument.Parse(Checked(command, root, "gh", "api", $"repos/{repo}"));
             Require(visibility.RootElement.GetProperty("private").GetBoolean(), "Private SDK assets require a private repository");
         }
         void Npm(string operation)
         {
-            var names = FullHouse.Deployment.SdkArtifacts.For(repo.Split('/')[^1], tag[1..]);
-            if (File.Exists(Path.Combine(directory, names.Npm))) Portable(command, root, operation, directory, repo, tag[1..]);
+            if (hasNpm) Portable(command, root, operation, directory, repo, tag[1..]);
         }
         CheckTag();
         using var releases = JsonDocument.Parse(Checked(command, root, "gh", "api", "--paginate", "--slurp", $"repos/{repo}/releases?per_page=100"));
@@ -249,6 +250,15 @@ public static class ReleaseTools
             Console.WriteLine("Identical published release exists; no changes");
             return;
         }
+        // Read-only checks across all registries before any irreversible push.
+        Npm("preflight-npm");
+        foreach (var package in packages)
+        {
+            var remote = await read(package);
+            Require(remote is null || Convert.ToHexStringLower(SHA256.HashData(remote)) == Digest(package),
+                "Existing NuGet package conflicts with candidate");
+        }
+        CheckTag();
         foreach (var package in packages) await EnsurePackage(package, read, push);
         CheckTag();
         Npm("publish-npm");

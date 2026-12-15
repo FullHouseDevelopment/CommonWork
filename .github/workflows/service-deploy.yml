@@ -159,7 +159,7 @@ jobs:
             test -s "$file"
             grep -E "^[0-9a-f]{64} [ *]" SHA256SUMS | grep -F "  $file" >/dev/null
           done
-          tar -cf - -- SHA256SUMS SHA256SUMS.sig release-identity.txt images.json "$repo-$TAG-deployment.tar.gz" "$repo-$TAG-images.tar.gz" |
+          dotnet "$GITHUB_WORKSPACE/shared/tools/Deployment/bin/Release/net10.0/FullHouse.Deployment.dll" bundle "$tmp/assets" "$repo" "$TAG" |
             ssh -T -p "$SSH_PORT" -i "$tmp/key" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$tmp/known_hosts" \
               -o GlobalKnownHostsFile=/dev/null -o ClearAllForwardings=yes \
