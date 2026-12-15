@@ -8,6 +8,7 @@
     <AssemblyName>FullHouse.Deployment</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="sdk-profiles.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="profiles/*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

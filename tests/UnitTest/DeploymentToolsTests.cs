@@ -99,6 +99,58 @@ public sealed class DeploymentBundleTests(string repo, string role)
         Verify(Assets(package: true), package: true, sdkAssets: extra);
     }
 
+    [Test]
+    public void PublisherInventoryAndActualSenderAreCompatibleWithoutSdkTransfer()
+    {
+        if (!OperatingSystem.IsLinux()) Assert.Ignore("Portable release tools run on Linux");
+        using var candidate = new TemporaryDirectory();
+        using var keys = new TemporaryDirectory();
+        using var destination = new TemporaryDirectory();
+        foreach (var asset in Assets(package: true))
+            File.WriteAllBytes(Path.Combine(candidate.Path, asset.Key), asset.Value);
+        var name = Repo == "FullHouse.Auth" ? "auth" : "billing";
+        using (var nuget = System.IO.Compression.ZipFile.Open(Path.Combine(candidate.Path, "Fixture.1.2.3.nupkg"), ZipArchiveMode.Create))
+        using (var writer = new StreamWriter(nuget.CreateEntry("fixture.nuspec").Open()))
+            writer.Write("<package><metadata><id>Fixture</id><version>1.2.3</version></metadata></package>");
+        var metadata = Encoding.UTF8.GetBytes($"Name: fullhouse-{name}\nVersion: 1.2.3\n");
+        using (var wheel = System.IO.Compression.ZipFile.Open(Path.Combine(candidate.Path, $"fullhouse_{name}-1.2.3-py3-none-any.whl"), ZipArchiveMode.Create))
+        using (var stream = wheel.CreateEntry($"fullhouse_{name}-1.2.3.dist-info/METADATA").Open())
+            stream.Write(metadata);
+        File.WriteAllBytes(Path.Combine(candidate.Path, $"fullhouse_{name}-1.2.3.tar.gz"),
+            Tar([($"fullhouse_{name}-1.2.3/PKG-INFO", metadata)], true));
+        var npmMetadata = JsonSerializer.SerializeToUtf8Bytes(new {
+            name = $"@fullhousedevelopment/{name}", version = "1.2.3",
+            publishConfig = new { registry = "https://npm.pkg.github.com", access = "restricted" },
+            repository = new { type = "git", url = $"git+https://github.com/FullHouseDevelopment/{Repo}.git", directory = "sdk/typescript" }
+        });
+        // Use the canonical ustar format accepted by npm; PAX is intentionally rejected.
+        var npmPath = Path.Combine(candidate.Path, $"fullhousedevelopment-{name}-1.2.3.tgz");
+        using (var file = File.Create(npmPath))
+        using (var compressed = new GZipStream(file, CompressionMode.Compress))
+        using (var writer = new TarWriter(compressed, TarEntryFormat.Ustar))
+        using (var content = new MemoryStream(npmMetadata))
+            writer.WriteEntry(new UstarTarEntry(TarEntryType.RegularFile, "package/package.json") { DataStream = content });
+        File.WriteAllText(Path.Combine(candidate.Path, "SHA256SUMS"), ReleaseTools.Inventory(candidate.Path));
+        var privateKey = Path.Combine(keys.Path, "private.pem");
+        var publicKey = Path.Combine(keys.Path, "public.pem");
+        File.WriteAllText(privateKey, SigningKey.ExportPkcs8PrivateKeyPem());
+        ReleaseSignature.Sign(candidate.Path, privateKey, publicKey);
+        Assert.That(ReleaseTools.Verify(candidate.Path, "FullHouseDevelopment/" + Repo, Tag, Sha, Obj, "false", publicKey), Has.Count.EqualTo(1));
+        var bundle = Path.Combine(keys.Path, "bundle.tar");
+        using (var output = File.Create(bundle))
+            DeploymentTools.WriteBundle(output, candidate.Path, Repo, Tag);
+        using (var input = File.OpenRead(bundle))
+        using (var reader = new TarReader(input))
+        {
+            var actual = new List<string>();
+            while (reader.GetNextEntry() is { } entry) actual.Add(entry.Name);
+            Assert.That(actual, Is.EquivalentTo(new[] { "SHA256SUMS", "SHA256SUMS.sig", "release-identity.txt",
+                "images.json", $"{Repo}-{Tag}-deployment.tar.gz", $"{Repo}-{Tag}-images.tar.gz" }));
+        }
+        DeploymentTools.VerifyBundle(bundle, destination.Path, Repo, Tag, Sha, Obj, publicKey);
+        Assert.That(File.ReadAllText(Path.Combine(destination.Path, Repo, "README.md")), Is.EqualTo("fixture"));
+    }
+
     [TestCase("wheel-only")]
     [TestCase("source-only")]
     [TestCase("foreign-service")]

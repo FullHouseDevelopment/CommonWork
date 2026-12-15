@@ -57,7 +57,7 @@ openssl pkey -in "$fixture/private.pem" -pubout -out "$root/release-signing.pub.
 chmod 600 "$root/release-signing.pub.pem"
 openssl dgst -sha256 -sign "$fixture/private.pem" -out "$fixture/assets/SHA256SUMS.sig" "$fixture/assets/SHA256SUMS"
 rm -f "$fixture/private.pem"
-tar -cf "$fixture/bundle.tar" -C "$fixture/assets" SHA256SUMS SHA256SUMS.sig release-identity.txt images.json "$repo-$tag-deployment.tar.gz" "$repo-$tag-images.tar.gz"
+"$helper" bundle "$fixture/assets" "$repo" "$tag" > "$fixture/bundle.tar"
 password="$(openssl rand -hex 32)"
 if [[ "$start_mode" == migrate ]]; then
   grep -vE '^(ConnectionStrings__Billing|BILLING_DB_NETWORK|BILLING_PORT|Billing__Issuer)=' "$source_dir/.env.example" > "$root/runtime.env"

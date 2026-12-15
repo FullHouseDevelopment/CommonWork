@@ -63,6 +63,24 @@ public static class DeploymentTools
         return Convert.ToHexStringLower(SHA256.HashData(stream));
     }
 
+    // The promotion sender and rehearsal use the same explicit allowlist.
+    // The complete signed inventory travels with only the deployment assets.
+    public static void WriteBundle(Stream output, string directory, string repo, string tag)
+    {
+        Require(Matches(repo, "[A-Za-z0-9][A-Za-z0-9_.-]*") &&
+            Matches(tag, @"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"), "Invalid bundle identity");
+        string[] names = [ReleaseSignature.Manifest, ReleaseSignature.Signature, "release-identity.txt", "images.json",
+            $"{repo}-{tag}-deployment.tar.gz", $"{repo}-{tag}-images.tar.gz"];
+        using var writer = new TarWriter(output, TarEntryFormat.Pax, leaveOpen: true);
+        foreach (var name in names)
+        {
+            var path = Path.Combine(directory, name);
+            Require(File.Exists(path) && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint), "Missing or unsafe bundle asset");
+            using var input = File.OpenRead(path);
+            writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, name) { DataStream = input });
+        }
+    }
+
     public static void VerifyBundle(string bundle, string destination, string repo, string tag, string sha, string tagObject, string publicKey)
     {
         var profile = ServiceProfile.Load(repo);
@@ -87,15 +105,15 @@ public static class DeploymentTools
         Require(identity == prefix + "true\n" || identity == prefix + "false\n", "Wrong release identity");
         // The sender verifies the complete release, but transfers only deployment files.
         var additional = checksums.Keys.Except(assets, StringComparer.Ordinal).ToArray();
-        var sdk = SdkArtifacts.For(repo, tag[1..]);
+        var sdk = SdkArtifacts.Find(repo, tag[1..]);
         var nuget = additional.Where(n => n.EndsWith(".nupkg", StringComparison.Ordinal)).ToArray();
         var packageSuffix = "." + tag[1..] + ".nupkg";
         var serviceOnly = identity == prefix + "true\n";
-        Require(additional.All(n => nuget.Contains(n) || sdk.Contains(n)) &&
+        Require(additional.All(n => nuget.Contains(n) || sdk?.Contains(n) == true) &&
             nuget.All(n => n.EndsWith(packageSuffix, StringComparison.Ordinal) &&
                 Matches(n[..^packageSuffix.Length], "[A-Za-z0-9_][A-Za-z0-9_.-]*")) &&
             nuget.Distinct(StringComparer.OrdinalIgnoreCase).Count() == nuget.Length &&
-            additional.Contains(sdk.Wheel) == additional.Contains(sdk.Source) &&
+            (sdk is null || additional.Contains(sdk.Wheel) == additional.Contains(sdk.Source)) &&
             (serviceOnly ? additional.Length == 0 : nuget.Length > 0), "Unexpected checksum inventory");
         foreach (var asset in assets)
         {

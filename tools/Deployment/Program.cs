@@ -4,6 +4,9 @@ try
 {
     switch (args)
     {
+        case ["bundle", var assets, var bundleRepo, var bundleTag]:
+            DeploymentTools.WriteBundle(Console.OpenStandardOutput(), assets, bundleRepo, bundleTag);
+            break;
         case ["verify-bundle", var repo, var bundle, var destination, var tag, var sha, var tagObject, var publicKey]:
             DeploymentTools.VerifyBundle(bundle, destination, repo, tag, sha, tagObject, publicKey);
             break;

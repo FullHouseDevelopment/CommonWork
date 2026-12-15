@@ -1,0 +1,32 @@
+{
+  "FullHouseDevelopment/FullHouse.Auth": {
+    "python": {
+      "name": "fullhouse-auth",
+      "files": [
+        "fullhouse_auth-{version}-py3-none-any.whl",
+        "fullhouse_auth-{version}.tar.gz"
+      ]
+    },
+    "npm": {
+      "name": "@fullhousedevelopment/auth",
+      "files": [
+        "fullhousedevelopment-auth-{version}.tgz"
+      ]
+    }
+  },
+  "FullHouseDevelopment/FullHouse.Billing": {
+    "python": {
+      "name": "fullhouse-billing",
+      "files": [
+        "fullhouse_billing-{version}-py3-none-any.whl",
+        "fullhouse_billing-{version}.tar.gz"
+      ]
+    },
+    "npm": {
+      "name": "@fullhousedevelopment/billing",
+      "files": [
+        "fullhousedevelopment-billing-{version}.tgz"
+      ]
+    }
+  }
+}

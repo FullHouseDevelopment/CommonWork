@@ -144,6 +144,13 @@ public sealed class ReleaseToolsTests(string service, string role)
         Assert.That(pushes, Is.EqualTo(1));
     }
 
+    [Test]
+    public void UnregisteredPortableSdkProfileDoesNotBreakLegacyInventory()
+    {
+        Assert.That(SdkArtifacts.Find("FullHouseDevelopment/Future.Service", "1.2.3"), Is.Null);
+        Assert.That(() => SdkArtifacts.For("Future.Service", "1.2.3"), Throws.TypeOf<InvalidDataException>());
+    }
+
     [TestCase("failed")]
     [TestCase("empty")]
     [TestCase("wrong")]
