@@ -87,7 +87,9 @@ public static class DeploymentTools
         Require(identity == prefix + "true\n" || identity == prefix + "false\n", "Wrong release identity");
         // The sender verifies the complete release, but transfers only deployment files.
         var additional = checksums.Keys.Except(assets, StringComparer.Ordinal).ToArray();
-        Require(additional.All(n => n.EndsWith(".nupkg", StringComparison.Ordinal)) &&
+        var sdk = SdkArtifacts.For(repo, tag[1..]);
+        Require(additional.All(n => n.EndsWith(".nupkg", StringComparison.Ordinal) || sdk.Contains(n)) &&
+            additional.Contains(sdk.Wheel) == additional.Contains(sdk.Source) &&
             (additional.Length == 0) == (identity == prefix + "true\n"), "Unexpected checksum inventory");
         foreach (var asset in assets)
         {

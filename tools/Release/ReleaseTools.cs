@@ -167,6 +167,14 @@ public static class ReleaseTools
         var images = $"{service}-{tag}-images.tar.gz";
         var packages = paths.Where(p => p.EndsWith(".nupkg", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
         var expected = new HashSet<string>(packages.Select(p => Path.GetFileName(p)!), StringComparer.Ordinal) { "SHA256SUMS", "release-identity.txt", archive, images, "images.json" };
+        var names = FullHouse.Deployment.SdkArtifacts.For(service, tag[1..]);
+        var portable = paths.Select(p => Path.GetFileName(p)!).Where(names.Contains).ToArray();
+        if (portable.Length > 0)
+        {
+            Require(mode == "false", "Service-only release contains client artifacts");
+            expected.UnionWith(portable);
+            Portable(Execute, directory, "verify", directory, repo, tag[1..]);
+        }
         if (publicKey is not null)
         {
             FullHouse.Deployment.ReleaseSignature.Verify(directory, publicKey);
@@ -184,6 +192,10 @@ public static class ReleaseTools
         }
         return packages;
     }
+
+    private static void Portable(Command command, string root, string operation, string directory, string repo, string version) =>
+        Checked(command, root, "python3", "-I", Path.Combine(AppContext.BaseDirectory, "portable.py"),
+            operation, Path.GetFullPath(directory), repo, version);
 
     public static async Task EnsurePackage(string path, Func<string,Task<byte[]?>> read, Func<string,Task> push)
     {
@@ -209,6 +221,16 @@ public static class ReleaseTools
             value = target.RootElement.GetProperty("object");
             Require(value.GetProperty("type").GetString() == "commit" && value.GetProperty("sha").GetString() == sha, "Tag target changed");
         }
+        if (Directory.GetFiles(directory).Any(p => FullHouse.Deployment.SdkArtifacts.For(repo.Split('/')[^1], tag[1..]).Contains(Path.GetFileName(p))))
+        {
+            using var visibility = JsonDocument.Parse(Checked(command, root, "gh", "api", $"repos/{repo}"));
+            Require(visibility.RootElement.GetProperty("private").GetBoolean(), "Private SDK assets require a private repository");
+        }
+        void Npm(string operation)
+        {
+            var names = FullHouse.Deployment.SdkArtifacts.For(repo.Split('/')[^1], tag[1..]);
+            if (File.Exists(Path.Combine(directory, names.Npm))) Portable(command, root, operation, directory, repo, tag[1..]);
+        }
         CheckTag();
         using var releases = JsonDocument.Parse(Checked(command, root, "gh", "api", "--paginate", "--slurp", $"repos/{repo}/releases?per_page=100"));
         var matches = releases.RootElement.EnumerateArray().SelectMany(page => page.EnumerateArray().ToArray())
@@ -223,10 +245,13 @@ public static class ReleaseTools
             Require(Inventory(existing.Path) == Inventory(directory) && File.ReadAllText(Path.Combine(existing.Path, "SHA256SUMS")) == File.ReadAllText(Path.Combine(directory, "SHA256SUMS")), "Existing release conflicts with candidate");
             foreach (var package in packages)
                 await EnsurePackage(package, read, _ => throw new InvalidOperationException("Existing release has missing package"));
+            Npm("verify-npm");
             Console.WriteLine("Identical published release exists; no changes");
             return;
         }
         foreach (var package in packages) await EnsurePackage(package, read, push);
+        CheckTag();
+        Npm("publish-npm");
         CheckTag();
         Checked(command, root, ["gh", "release", "create", tag, "--repo", repo, "--verify-tag", "--generate-notes", "--title", tag, "--", ..Directory.GetFiles(directory).Order(StringComparer.Ordinal)]);
     }

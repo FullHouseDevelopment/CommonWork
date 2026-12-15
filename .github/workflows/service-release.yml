@@ -110,7 +110,7 @@ jobs:
     name: Stage exact-tag release artifacts
     needs: [resolve, validate]
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -129,6 +129,12 @@ jobs:
           global_json_file: ''
           dotnet_version: '10.0.x'
           cache: 'false'
+      - name: Set up Node for selected SDK builds
+        if: ${{ !inputs.service_only && hashFiles('service/.github/release/sdk-packages.json') != '' }}
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Build explicitly selected client packages and deployment archive
         working-directory: service
         env:
@@ -153,6 +159,7 @@ jobs:
             gzip -n > "$out/$repo-$TAG-deployment.tar.gz"
           if [[ "$SERVICE_ONLY" != true ]]; then
             dotnet run --project "$tool" --configuration Release --no-launch-profile -- pack "$out" "$VERSION" "$SOURCE_SHA"
+            python3 -I "$GITHUB_WORKSPACE/shared/tools/Release/portable.py" stage "$out" "$GH_REPO" "$VERSION"
           fi
           bash -n .github/deploy/build-images.sh
           bash -n deploy/receive.sh
@@ -196,6 +203,11 @@ jobs:
         with:
           name: release-candidate
           path: ${{ runner.temp }}/release-candidate
+      - name: Set up Node for trusted npm publication
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24'
+          package-manager-cache: false
       - name: Build trusted release tooling
         run: dotnet build shared/tools/Release/Release.csproj --configuration Release
       - name: Sign verified candidate using protected release key
