@@ -146,6 +146,75 @@ public sealed class ReleaseToolsTests(string service, string role)
         Assert.That(pushes, Is.EqualTo(1));
     }
 
+    private sealed class NuGetHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+
+    [Test]
+    public async Task NuGetReadFollowsTrustedHttpsBlobRedirectWithoutForwardingCredentials()
+    {
+        using var root = new TemporaryDirectory();
+        var package = Package(root.Path, "FullHouse.Billing", "1.2.3");
+        var expected = File.ReadAllBytes(package);
+        var calls = 0;
+        using var handler = new NuGetHandler(request =>
+        {
+            calls++;
+            if (calls == 1)
+            {
+                Assert.That(request.RequestUri!.AbsoluteUri, Is.EqualTo(ReleaseTools.Feed));
+                Assert.That(request.Headers.Authorization?.Scheme, Is.EqualTo("Basic"));
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK) {
+                    Content = new StringContent("""{"resources":[{"@type":"PackageBaseAddress/3.0.0","@id":"https://nuget.pkg.github.com/FullHouseDevelopment/download"}]}""")
+                };
+            }
+            if (calls == 2)
+            {
+                Assert.That(request.RequestUri!.AbsoluteUri, Is.EqualTo("https://nuget.pkg.github.com/FullHouseDevelopment/download/fullhouse.billing/1.2.3/fullhouse.billing.1.2.3.nupkg"));
+                Assert.That(request.Headers.Authorization?.Scheme, Is.EqualTo("Basic"));
+                return new HttpResponseMessage(System.Net.HttpStatusCode.Redirect) {
+                    Headers = { Location = new Uri("https://packages.blob.core.windows.net/signed/package.nupkg?sig=temporary") }
+                };
+            }
+            Assert.That(calls, Is.EqualTo(3), "Only one redirect is permitted");
+            Assert.That(request.RequestUri!.Host, Is.EqualTo("packages.blob.core.windows.net"));
+            Assert.That(request.Headers.Authorization, Is.Null, "Never forward the GitHub token to blob storage");
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(expected) };
+        });
+        using var client = new HttpClient(handler);
+        var actual = await ReleaseTools.ReadRemotePackage(package, client, "actor", "secret");
+        Assert.That(actual, Is.EqualTo(expected));
+        Assert.That(calls, Is.EqualTo(3));
+    }
+
+    [TestCase("http://packages.blob.core.windows.net/package.nupkg")]
+    [TestCase("https://attacker.example/package.nupkg")]
+    [TestCase("https://nuget.pkg.github.com.attacker.example/package.nupkg")]
+    [TestCase("https://127.0.0.1/package.nupkg")]
+    [TestCase("https://user:password@packages.blob.core.windows.net/package.nupkg")]
+    public async Task NuGetReadRejectsUntrustedRedirectWithoutSendingCredentials(string redirect)
+    {
+        using var root = new TemporaryDirectory();
+        var package = Package(root.Path, "FullHouse.Billing", "1.2.3");
+        var calls = 0;
+        using var handler = new NuGetHandler(request =>
+        {
+            calls++;
+            if (calls == 1) return new HttpResponseMessage(System.Net.HttpStatusCode.OK) {
+                Content = new StringContent("""{"resources":[{"@type":"PackageBaseAddress/3.0.0","@id":"https://nuget.pkg.github.com/FullHouseDevelopment/download"}]}""")
+            };
+            Assert.That(calls, Is.EqualTo(2), "Untrusted redirects must not be followed");
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Redirect) {
+                Headers = { Location = new Uri(redirect) }
+            };
+        });
+        using var client = new HttpClient(handler);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await ReleaseTools.ReadRemotePackage(package, client, "actor", "secret"));
+        Assert.That(calls, Is.EqualTo(2));
+    }
+
     [Test]
     public void UnregisteredPortableSdkProfileDoesNotBreakLegacyInventory()
     {
