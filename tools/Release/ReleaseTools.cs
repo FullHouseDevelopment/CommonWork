@@ -276,6 +276,26 @@ public static class ReleaseTools
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(actor + ":" + token)));
             using var response = await http.SendAsync(request);
             if (response.StatusCode == HttpStatusCode.NotFound) return null;
+            // GitHub Packages can redirect an authenticated NuGet download to a
+            // temporary HTTPS blob URL. Never forward the Basic credential there.
+            if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Redirect
+                or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+            {
+                Require(uri.AbsolutePath.EndsWith(".nupkg", StringComparison.OrdinalIgnoreCase),
+                    "NuGet service index must not redirect");
+                var location = response.Headers.Location;
+                Require(location is { IsAbsoluteUri: true } && location.Scheme == "https"
+                    && location.Port == 443 && location.UserInfo.Length == 0 && location.Fragment.Length == 0
+                    && (location.Host.EndsWith(".blob.core.windows.net", StringComparison.OrdinalIgnoreCase)
+                        || location.Host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase)),
+                    "Untrusted NuGet package redirect");
+                using var downloadRequest = new HttpRequestMessage(HttpMethod.Get, location);
+                // Signed redirect URLs authenticate themselves. Do not copy Authorization,
+                // or allow arbitrary hosts, downgrade, or a second redirect.
+                using var download = await http.SendAsync(downloadRequest);
+                download.EnsureSuccessStatusCode();
+                return await download.Content.ReadAsByteArrayAsync();
+            }
             response.EnsureSuccessStatusCode();
             return await response.Content.ReadAsByteArrayAsync();
         }
