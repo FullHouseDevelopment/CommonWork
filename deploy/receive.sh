@@ -162,7 +162,19 @@ if [[ "$start_mode" == keycloak ]]; then
   [[ "$(stat -c '%u:%g' "$realm_file")" == 0:0 ]]
   chmod 0644 "$realm_file"
   if [[ -n "$previous" ]]; then
-    cmp "$previous/keycloak/fullhouse-realm.json" "$candidate/keycloak/fullhouse-realm.json" || { echo 'Realm migration requires explicit operator reconciliation.' >&2; exit 1; }
+    if ! cmp -s "$previous/keycloak/fullhouse-realm.json" "$realm_file"; then
+      # Approval is local operator state, never supplied by the release or SSH caller.
+      approval="$root/realm-transition.approved"
+      secure_file "$approval"
+      old_hash="$(sha256sum < "$previous/keycloak/fullhouse-realm.json")"
+      new_hash="$(sha256sum < "$realm_file")"
+      printf 'tag=%s\ncommit=%s\ntag_object=%s\nprevious=%s\nold_sha256=%s\nnew_sha256=%s\n' \
+        "$tag" "$sha" "$tag_object" "${previous##*/}" "${old_hash%% *}" "${new_hash%% *}" > "$tmp/realm-transition.expected"
+      cmp -s "$approval" "$tmp/realm-transition.expected" || {
+        echo 'Realm transition approval does not match verified release and current realm.' >&2
+        exit 1
+      }
+    fi
   else
     secure_file "$root/bootstrap.env"
   fi
