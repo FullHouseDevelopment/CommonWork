@@ -155,7 +155,9 @@ YAML
   printf 'tag=%s\ncommit=%s\ntag_object=%s\nservice_only=true\n' "$tag" "$sha" "$obj" > "$assets/release-identity.txt"
   (cd "$assets" && sha256sum -- * > SHA256SUMS && openssl dgst -sha256 -sign "$fixture/keys/private.pem" -out SHA256SUMS.sig SHA256SUMS)
   tar -cf "$fixture/$service.tar" -C "$assets" SHA256SUMS SHA256SUMS.sig images.json release-identity.txt "$repo-$tag-deployment.tar.gz" "$repo-$tag-images.tar.gz"
-  for scenario in pre policy post success; do
+  scenarios=(pre policy post success)
+  if [[ "$service" == auth ]]; then scenarios+=(realm-denied realm-wrong realm-approved); fi
+  for scenario in "${scenarios[@]}"; do
     root="$fixture/$service-$scenario"
     mkdir -m 700 "$root"
     : > "$root/runtime.env"
@@ -172,7 +174,32 @@ YAML
         bash -c 'source "$1"; receive "$2" "$3"' _ "$fixture/tools/receive.sh" "$repo" "$root" < "$fixture/$service.tar"
     }
     candidate="$root/releases/$tag-$sha"
+    if [[ "$scenario" == realm-* ]]; then
+      previous="$root/releases/v1.2.2-previous"
+      mkdir -p "$previous/keycloak"
+      printf '{"realm":"fullhouse"}\n' > "$previous/keycloak/fullhouse-realm.json"
+      cp "$root/runtime.env" "$previous/deploy.override.yml"
+      ln -s "$previous" "$root/current"
+      if [[ "$scenario" != realm-denied ]]; then
+        old_hash="$(sha256sum < "$previous/keycloak/fullhouse-realm.json")"
+        new_hash="$(printf '{}\n' | sha256sum)"
+        if [[ "$scenario" == realm-wrong ]]; then new_hash="$old_hash"; fi
+        printf 'tag=%s\ncommit=%s\ntag_object=%s\nprevious=%s\nold_sha256=%s\nnew_sha256=%s\n' "$tag" "$sha" "$obj" "${previous##*/}" "${old_hash%% *}" "${new_hash%% *}" > "$root/realm-transition.approved"
+        chmod 600 "$root/realm-transition.approved"
+      fi
+    fi
     case "$scenario" in
+      realm-denied|realm-wrong)
+        if run_receiver; then echo "Unapproved realm transition accepted" >&2; exit 1; fi
+        test ! -e "$candidate"
+        test ! -e "$root/RECOVERY_REQUIRED"
+        test "$(readlink -f "$root/current")" = "$previous"
+        ! grep -Eq "pg_dump|compose.*stop|compose.*up" "$trace" ;;
+      realm-approved)
+        run_receiver
+        test "$(readlink -f "$root/current")" = "$candidate"
+        test ! -e "$root/RECOVERY_REQUIRED"
+        test "$(find "$root/backups" -name "*.dump" | wc -l)" -eq 1 ;;
       pre|policy)
         if run_receiver; then echo 'Preflight failure accepted' >&2; exit 1; fi
         test ! -e "$candidate"
