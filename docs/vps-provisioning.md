@@ -14,7 +14,7 @@ The authoritative release protocol is [shared service deployment](service-deploy
 | Public HTTPS | Cloudflare company-tunnel, no public origin HTTP listener |
 | APT | Host loopback port 8081, reserved for existing package service |
 | Auth | auth.full-house.dev -> 127.0.0.1:8082 -> container 8080 |
-| Billing | billing.full-house.dev -> 127.0.0.1:8083 -> container 8080 |
+| Billing | billing.full-house.dev -> Nginx allowlist 127.0.0.1:8088 -> 127.0.0.1:8083 -> container 8080 |
 | Database | Native PostgreSQL 18, separate databases and logins |
 | Docker | Rootful Engine, Compose >= 2.24.4; fullhouse-backend, 172.30.240.0/24, gateway 172.30.240.1 |
 | Release | Reviewed main, annotated tag, signed immutable image bundle, protected GitHub environments |
@@ -179,7 +179,7 @@ Inspect /etc/sudoers.d for explicit cloud-init sudo grants and use sudo visudo -
 
 ### Firewall
 
-Confirm actual SSH port and IPv6 policy before enabling UFW. GitHub-hosted runners need direct SSH for the present deployment transport; do not restrict SSH to your home IP alone unless an approved runner/network design replaces it. Prefer key-only authentication and provider edge filtering where compatible. No public 80, 443, 5432, 8081–8083 or 9000 is needed for tunnel-based origin traffic.
+Confirm actual SSH port and IPv6 policy before enabling UFW. GitHub-hosted runners need direct SSH for the present deployment transport; do not restrict SSH to your home IP alone unless an approved runner/network design replaces it. Prefer key-only authentication and provider edge filtering where compatible. No public 80, 443, 5432, 8081–8083, 8088 or 9000 is needed for tunnel-based origin traffic.
 
 ~~~bash
 sudo ufw default deny incoming
@@ -438,9 +438,12 @@ Networking → Tunnels → company-tunnel → Routes → Add route → Published
 | Hostname | Origin |
 | --- | --- |
 | auth.full-house.dev | http://127.0.0.1:8082 |
-| billing.full-house.dev | http://127.0.0.1:8083 |
+| billing.full-house.dev | http://127.0.0.1:8088 (managed public ingress; never 8083) |
 | apt.full-house.dev | http://127.0.0.1:8081 |
 
+Before adding or changing the Billing route, install the reviewed deny-by-default ingress from
+[Public ingress policy and cutover](public-ingress.md). Do not point any public route at port 8083.
+For a fresh deployment use the documented boundary-only mode until Billing is running.
 Verify DNS points to the intended tunnel; no old direct origin or duplicate conflicting record. 502 before origin startup is expected, not application acceptance.
 
 ### 6.5 Admin access and proxy verification
@@ -576,7 +579,7 @@ cd "$HOME/fullhouse-vps-provisioning/CommonWork"
 git fetch origin
 git checkout --detach "$COMMONWORK_SHA"
 dotnet publish tools/Deployment/Deployment.csproj -c Release -r linux-x64 --self-contained true -o "$stage/helper"
-install -m 0755 deploy/receive.sh "$stage/helper/receive.sh"
+install -m 0755 deploy/receive.sh deploy/check-public-boundary.sh "$stage/helper/"
 git -C "../$repo" show origin/main:deploy/receive.sh > "$stage/service-receive.sh"
 chmod 0755 "$stage/service-receive.sh"
 test -x "$stage/helper/FullHouse.Deployment"
@@ -951,7 +954,9 @@ Billing__Products__0__Plans__0__Name=Monthly
 Billing__Products__0__Plans__0__PriceId=price_REPLACE_ME
 ~~~
 
-Use the reviewed .env.example as reference, not a production file to copy verbatim. Confirm all placeholder values are replaced and no secrets printed. Repeat Auth's publish dry run, actual signed publication, enablement and protected deployment for Billing. Its receiver coordinates quiescence, backup, selected-image EF migration and migration-aware readiness. Never manually run parallel migrations.
+Use the reviewed .env.example as reference, not a production file to copy verbatim. Confirm all placeholder values are replaced and no secrets printed. Install and externally verify the reviewed public ingress policy for the exact approved Billing product IDs
+before enabling deployments (see [Public ingress policy and cutover](public-ingress.md)).
+Repeat Auth's publish dry run, actual signed publication, enablement and protected deployment for Billing. Its receiver coordinates quiescence, backup, selected-image EF migration and migration-aware readiness. Never manually run parallel migrations.
 
 ~~~bash
 curl -fsS https://billing.full-house.dev/health
@@ -988,3 +993,4 @@ Review available disk, docker image usage, journal and service status regularly.
 This runbook specifies a proposed fresh-host baseline; commands have not been executed against an OVH VPS in this documentation change. Confirm the actual Ubuntu version, VPS capacity, provider tunnel management mode, SMTP provider, client URLs, backup target/retention/recovery objectives, APT migration/restore state and actual service release tags. The example daily backup schedule, personal username, UTC, hostname, APT reader-file layout and unprivileged token-file service using systemd LoadCredential are operator defaults, not established product requirements. The current supported PostgreSQL require TLS mode encrypts without verifying server identity. Review these decisions before production. Neither this document nor a green CI run proves real host readiness.
 
 See also [OVHcloud VPS documentation](https://help.ovhcloud.com/), [Ubuntu OpenSSH](https://documentation.ubuntu.com/server/how-to/security/openssh-server/), [Docker firewall behavior](https://docs.docker.com/engine/network/packet-filtering-firewalls/), and [PostgreSQL 18 client authentication](https://www.postgresql.org/docs/18/client-authentication.html).
+

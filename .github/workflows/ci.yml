@@ -21,6 +21,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  public-ingress:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    name: Public ingress deny-by-default rehearsal
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install real Nginx
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx
+      - name: Exercise public routing against permissive backend
+        env:
+          REQUIRE_NGINX: '1'
+        run: python3 -I tests/UnitTest/test_public_ingress.py
+
   lean:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     name: Lean shared-workflow validation
@@ -143,3 +161,4 @@ jobs:
     permissions:
       contents: read
       packages: read
+

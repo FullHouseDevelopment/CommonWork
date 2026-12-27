@@ -11,7 +11,7 @@ fixture="$(mktemp -d)"
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir "$fixture/tools" "$fixture/bin" "$fixture/keys"
 cp -a "$source_dir/tools/Deployment/bin/Release/net10.0/." "$fixture/tools/"
-cp "$source_dir/deploy/receive.sh" "$fixture/tools/"
+cp "$source_dir/deploy/"{receive,check-public-boundary}.sh "$fixture/tools/"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$fixture/keys/private.pem" 2>/dev/null
 openssl pkey -in "$fixture/keys/private.pem" -pubout -out "$fixture/keys/public.pem"
 cat > "$fixture/bin/docker" <<'MOCK'
@@ -65,6 +65,16 @@ cat > "$fixture/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'curl %s\n' "$*" >> "$TEST_TRACE"
+if [[ "$*" == *"/v1/privacy/"* || "$*" == *"/fullhouse-unlisted-probe"* ]]; then
+  if [[ "$TEST_FAIL" == boundary ]]; then
+    printf 'HTTP/2 401\r\n\r\n\n401\n'
+  elif [[ "$TEST_FAIL" == boundary-unmarked ]]; then
+    printf 'HTTP/2 404\r\n\r\n\n404\n'
+  else
+    printf 'HTTP/2 404\r\nx-fullhouse-public-ingress: v1-billing-%064d\r\n\r\n\n404\n' 0
+  fi
+  exit 0
+fi
 if [[ "$TEST_REPO" == FullHouse.Auth ]]; then
   echo '{"issuer":"https://auth.full-house.dev/realms/fullhouse","jwks_uri":"https://auth.full-house.dev/realms/fullhouse/protocol/openid-connect/certs"}'
 else
@@ -156,7 +166,7 @@ YAML
   (cd "$assets" && sha256sum -- * > SHA256SUMS && openssl dgst -sha256 -sign "$fixture/keys/private.pem" -out SHA256SUMS.sig SHA256SUMS)
   tar -cf "$fixture/$service.tar" -C "$assets" SHA256SUMS SHA256SUMS.sig images.json release-identity.txt "$repo-$tag-deployment.tar.gz" "$repo-$tag-images.tar.gz"
   scenarios=(pre policy post success)
-  if [[ "$service" == auth ]]; then scenarios+=(realm-denied realm-wrong realm-approved); fi
+  if [[ "$service" == auth ]]; then scenarios+=(realm-denied realm-wrong realm-approved); else scenarios+=(boundary boundary-unmarked); fi
   for scenario in "${scenarios[@]}"; do
     root="$fixture/$service-$scenario"
     mkdir -m 700 "$root"
@@ -200,7 +210,7 @@ YAML
         test "$(readlink -f "$root/current")" = "$candidate"
         test ! -e "$root/RECOVERY_REQUIRED"
         test "$(find "$root/backups" -name "*.dump" | wc -l)" -eq 1 ;;
-      pre|policy)
+      pre|policy|boundary|boundary-unmarked)
         if run_receiver; then echo 'Preflight failure accepted' >&2; exit 1; fi
         test ! -e "$candidate"
         test ! -e "$root/RECOVERY_REQUIRED"

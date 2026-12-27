@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "service": "billing",
+  "host": "billing.full-house.dev",
+  "listen_port": 8088,
+  "upstream_port": 8083,
+  "health_path": "/health",
+  "routes": [
+    {"method": "GET", "path": "/health"},
+    {"method": "GET", "path": "/v1/products"},
+    {"method": "POST", "path": "/v1/checkout"},
+    {"method": "POST", "path": "/v1/portal"},
+    {"method": "GET", "path": "/v1/subscriptions"},
+    {"method": "GET", "path": "/v1/entitlements/{productId}"},
+    {"method": "POST", "path": "/v1/webhooks/stripe"}
+  ],
+  "deny_probes": [
+    "/v1/privacy",
+    "/v1/privacy/",
+    "/v1/privacy/capabilities",
+    "/v1/privacy/operations",
+    "/v1/entitlements/unapproved-product-test"
+  ]
+}
