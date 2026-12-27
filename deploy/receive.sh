@@ -107,6 +107,15 @@ else
   unset connection
 fi
 assert_health() { "$helper" health "$repo" "$tag" "$sha"; }
+check_boundary() {
+  if [[ "$repo" == FullHouse.Billing ]]; then
+    bash "$here/check-public-boundary.sh" "$service" "$public_url" \
+      /v1/privacy/capabilities /v1/privacy/operations /fullhouse-unlisted-probe
+  fi
+}
+# The public boundary must already be in place, even on a fresh host.
+# This probe does not contact the application and works before first startup.
+check_boundary
 check_public() {
   local -a headers=()
   if [[ "$health_kind" == oidc ]]; then
@@ -114,7 +123,8 @@ check_public() {
     headers=(-H "Host: $host" -H "X-Forwarded-Host: $host" -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Port: 443')
   fi
   curl -q --fail --silent --show-error --max-time 5 "${headers[@]}" "http://127.0.0.1:$host_port$health_path" | assert_health || return 1
-  curl -q --proto '=https' --fail --silent --show-error --max-time 5 "$public_url$health_path" | assert_health
+  curl -q --proto '=https' --fail --silent --show-error --max-time 5 "$public_url$health_path" | assert_health || return 1
+  check_boundary
 }
 verify_running() {
   local dir="$1" id
