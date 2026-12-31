@@ -213,6 +213,24 @@ services:
         host_ip: 127.0.0.1
         protocol: tcp
 EOF
+  # The credential is host-owned, never in the release archive. Only explicit
+  # operator configuration enables the fixed read-only Billing mount.
+  if [[ "$repo" == FullHouse.Billing ]] &&
+     grep -Fxq 'GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/google-play.json' "$root/runtime.env"; then
+    play_credentials="$root/play-service-account.json"
+    test -f "$play_credentials"
+    test ! -L "$play_credentials"
+    [[ "$(stat -c '%u:%g:%a:%h' "$play_credentials")" == 0:1654:640:1 ]]
+    cat >> "$candidate/deploy.override.yml" <<EOF
+    volumes:
+      - type: bind
+        source: $play_credentials
+        target: /run/secrets/google-play.json
+        read_only: true
+        bind:
+          create_host_path: false
+EOF
+  fi
 fi
 # Never print resolved configuration: it includes runtime credentials.
 compose_at "$candidate" config --format json | "$helper" compose "$repo" "$candidate" "$root/runtime.env" "$tag"
