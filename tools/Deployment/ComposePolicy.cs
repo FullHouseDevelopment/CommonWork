@@ -96,7 +96,28 @@ public static class ComposePolicy
             RequireRuntime(profile.ConnectionEnvironment!);
             Require(Is(environment, profile.IssuerEnvironment!, profile.Issuer!) &&
                 Is(environment, "ASPNETCORE_URLS", "http://+:8080"));
-            Require(!service.TryGetProperty("volumes", out _) && NullOrAbsent(service, "command") &&
+            // All mounts remain forbidden except the operator-provisioned Billing
+            // Publisher credential at one fixed source and one read-only target.
+            if (environment.TryGetProperty("GOOGLE_APPLICATION_CREDENTIALS", out _))
+            {
+                Require(profile.Repository == "FullHouse.Billing" &&
+                    Is(environment, "GOOGLE_APPLICATION_CREDENTIALS", "/run/secrets/google-play.json"));
+                var mounts = service.GetProperty("volumes");
+                Require(mounts.ValueKind == JsonValueKind.Array && mounts.GetArrayLength() == 1);
+                var mount = mounts[0];
+                Only(mount, "type", "source", "target", "read_only", "bind");
+                var credential = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(runtimeEnv))!, "play-service-account.json");
+                Require(Is(mount, "type", "bind") && Is(mount, "source", credential) &&
+                    Is(mount, "target", "/run/secrets/google-play.json") && IsTrue(mount, "read_only") &&
+                    File.Exists(credential) && !File.GetAttributes(credential).HasFlag(FileAttributes.ReparsePoint));
+                var bind = mount.GetProperty("bind");
+                Only(bind, "create_host_path", "propagation");
+                Require(bind.TryGetProperty("create_host_path", out var createHostPath) &&
+                    createHostPath.ValueKind == JsonValueKind.False &&
+                    (!bind.TryGetProperty("propagation", out _) || Is(bind, "propagation", "rprivate")));
+            }
+            else Require(!service.TryGetProperty("volumes", out _));
+            Require(NullOrAbsent(service, "command") &&
                 IsTrue(service, "read_only") && ExactStrings(service, "tmpfs", "/tmp") &&
                 ExactStrings(service, "security_opt", "no-new-privileges:true") && ExactStrings(service, "cap_drop", "ALL"));
             if (service.TryGetProperty("env_file", out var files))

@@ -38,6 +38,10 @@ case "$1" in
           [[ "$TEST_FAIL" != pre ]] || exit 1
           if [[ "$TEST_FAIL" == policy ]]; then
             "$TEST_DOCKER" "$@" | jq --arg role "$role" '.services[$role].privileged = true'
+          elif [[ "$TEST_FAIL" == play-wrong-source ]]; then
+            "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].source = "/etc/passwd"'
+          elif [[ "$TEST_FAIL" == play-writable ]]; then
+            "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].read_only = false'
           else
             "$TEST_DOCKER" "$@" | tee "$TEST_ROOT/resolved.json"
           fi
@@ -166,7 +170,7 @@ YAML
   (cd "$assets" && sha256sum -- * > SHA256SUMS && openssl dgst -sha256 -sign "$fixture/keys/private.pem" -out SHA256SUMS.sig SHA256SUMS)
   tar -cf "$fixture/$service.tar" -C "$assets" SHA256SUMS SHA256SUMS.sig images.json release-identity.txt "$repo-$tag-deployment.tar.gz" "$repo-$tag-images.tar.gz"
   scenarios=(pre policy post success)
-  if [[ "$service" == auth ]]; then scenarios+=(realm-denied realm-wrong realm-approved); else scenarios+=(boundary boundary-unmarked); fi
+  if [[ "$service" == auth ]]; then scenarios+=(realm-denied realm-wrong realm-approved); else scenarios+=(boundary boundary-unmarked play-success play-missing play-symlink play-bad-mode play-wrong-source play-writable); fi
   for scenario in "${scenarios[@]}"; do
     root="$fixture/$service-$scenario"
     mkdir -m 700 "$root"
@@ -175,6 +179,19 @@ YAML
     cp "$fixture/keys/public.pem" "$root/release-signing.pub.pem"
     printf 'KC_BOOTSTRAP_ADMIN_USERNAME=fixture\nKC_BOOTSTRAP_ADMIN_PASSWORD=fixture\n' > "$root/bootstrap.env"
     chmod 600 "$root/"*.env "$root/release-signing.pub.pem"
+    if [[ "$scenario" == play-* ]]; then
+      printf 'GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/google-play.json\n' >> "$root/runtime.env"
+      if [[ "$scenario" != play-missing ]]; then
+        printf '{}\n' > "$root/play-service-account.json"
+        chown 0:1654 "$root/play-service-account.json"
+        chmod 640 "$root/play-service-account.json"
+        if [[ "$scenario" == play-bad-mode ]]; then chmod 644 "$root/play-service-account.json"; fi
+        if [[ "$scenario" == play-symlink ]]; then
+          mv "$root/play-service-account.json" "$root/other.json"
+          ln -s "$root/other.json" "$root/play-service-account.json"
+        fi
+      fi
+    fi
     trace="$fixture/$service-$scenario.trace"
     run_receiver() {
       # New shell: do not invoke the receiver function directly in an if/||,
@@ -210,7 +227,7 @@ YAML
         test "$(readlink -f "$root/current")" = "$candidate"
         test ! -e "$root/RECOVERY_REQUIRED"
         test "$(find "$root/backups" -name "*.dump" | wc -l)" -eq 1 ;;
-      pre|policy|boundary|boundary-unmarked)
+      pre|policy|boundary|boundary-unmarked|play-missing|play-symlink|play-bad-mode|play-wrong-source|play-writable)
         if run_receiver; then echo 'Preflight failure accepted' >&2; exit 1; fi
         test ! -e "$candidate"
         test ! -e "$root/RECOVERY_REQUIRED"
@@ -233,8 +250,15 @@ YAML
         grep -q 'pg_dump' "$trace"
         grep -q 'stop' "$trace"
         if run_receiver; then echo 'Recovery marker ignored' >&2; exit 1; fi ;;
-      success)
+      success|play-success)
         run_receiver
+        if [[ "$scenario" == play-success ]]; then
+          jq -e --arg source "$root/play-service-account.json" '
+            .services.billing.volumes | length == 1 and
+            .[0].source == $source and .[0].target == "/run/secrets/google-play.json" and
+            .[0].read_only == true and .[0].bind.create_host_path == false
+          ' "$root/resolved.json" >/dev/null
+        fi
         test "$(readlink -f "$root/current")" = "$candidate"
         for file in runtime.env database.env bootstrap.env release-signing.pub.pem; do
           [[ "$(stat -c '%u:%a' "$root/$file")" == 0:600 ]]
