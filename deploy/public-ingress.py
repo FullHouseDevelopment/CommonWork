@@ -22,6 +22,11 @@ import time
 
 HEADER = "X-FullHouse-Public-Ingress"
 RESERVED_PROBE = "/fullhouse-unlisted-probe"
+# This single reviewed dynamic route is a canonical, lowercase GUID, never
+# an operator-supplied pattern or a general wildcard.
+PURCHASE_ROUTE = ("GET", "/v1/digital/purchases/{purchaseGuid}")
+PURCHASE_GUID = "-".join("[0-9a-f]" * n for n in (8, 4, 4, 4, 12))
+PURCHASE_PATTERN = "/v1/digital/purchases/" + PURCHASE_GUID
 MANAGED = "# Managed by CommonWork public-ingress.py; do not edit.\n"
 METHODS = frozenset(("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"))
 SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._~-]{0,127}\Z")
@@ -80,7 +85,14 @@ def policy_from(raw, parameters):
                 "Invalid route entry")
         method = entry["method"]
         require(isinstance(method, str) and method in METHODS, "Unsupported method")
+        if (method, entry["path"]) == PURCHASE_ROUTE:
+            require(service == "billing" and host == "billing.full-house.dev",
+                    "Purchase GUID route is reserved for Billing")
+            require(PURCHASE_ROUTE not in routes, "Duplicate purchase GUID route")
+            routes.add(PURCHASE_ROUTE)
+            continue
         parts = path_segments(entry["path"], True)
+        require("{purchaseGuid}" not in parts, "Purchase GUID route is reserved")
         expanded = [""]
         for part in parts:
             param = PARAM.fullmatch(part)
@@ -107,7 +119,8 @@ def policy_from(raw, parameters):
     for probe in raw["deny_probes"]:
         require(isinstance(probe, str), "Invalid deny probe")
         path_segments(probe[:-1] if probe != "/" and probe.endswith("/") else probe)
-        require(probe not in probes and all(path != probe for _, path in routes),
+        require(probe not in probes and all(path != probe for _, path in routes)
+                and not (PURCHASE_ROUTE in routes and re.fullmatch(PURCHASE_PATTERN, probe)),
                 "Deny probe conflicts with allowlist or is duplicated")
         probes.add(probe)
     require(len(routes) <= 10000, "Too many routes")
@@ -125,7 +138,7 @@ def render(policy):
     # other than "."; [.] avoids backslash interpretation by the nginx parser.
     variable = "$fullhouse_" + policy["service"].replace("-", "_") + "_allowed"
     rules = "\n".join(
-        f"    ~^{method}:{path.replace('.', '[.]')}(?:[?].*)?$ 1;"
+        f"    ~^{method}:{PURCHASE_PATTERN if (method, path) == PURCHASE_ROUTE else path.replace('.', '[.]')}(?:[?].*)?$ 1;"
         for method, path in policy["routes"])
     return MANAGED + f"""map "$request_method:$request_uri" {variable} {{
     default 0;

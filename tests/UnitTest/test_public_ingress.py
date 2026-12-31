@@ -33,7 +33,10 @@ class PolicyTests(unittest.TestCase):
             ("GET", "/health"), ("GET", "/v1/products"),
             ("POST", "/v1/checkout"), ("POST", "/v1/portal"),
             ("GET", "/v1/subscriptions"), ("GET", "/v1/entitlements/acceptance"),
-            ("POST", "/v1/webhooks/stripe")
+            ("POST", "/v1/webhooks/stripe"),
+            ("GET", "/v1/digital/catalog"), ("POST", "/v1/digital/intents"),
+            ("GET", "/v1/digital/purchases"), ingress.PURCHASE_ROUTE,
+            ("POST", "/v1/digital/play/verify"), ("POST", "/v1/webhooks/google-play")
         })
         other = policy("productId=acceptance", "productId=other.product")
         self.assertIn(("GET", "/v1/entitlements/other.product"), other["routes"])
@@ -63,6 +66,20 @@ class PolicyTests(unittest.TestCase):
                 policy("productId=acceptance", raw=bad)
         bad = copy.deepcopy(BILLING)
         bad["routes"].append(bad["routes"][0])
+        with self.assertRaises(ValueError):
+            policy("productId=acceptance", raw=bad)
+        for method, path in (("POST", "/v1/digital/purchases/{purchaseGuid}"),
+                             ("GET", "/v1/private/{purchaseGuid}")):
+            bad = copy.deepcopy(BILLING)
+            bad["routes"].append({"method": method, "path": path})
+            with self.assertRaises(ValueError):
+                policy("productId=acceptance", raw=bad)
+        bad = copy.deepcopy(BILLING)
+        bad["host"] = "other.invalid"
+        with self.assertRaises(ValueError):
+            policy("productId=acceptance", raw=bad)
+        bad = copy.deepcopy(BILLING)
+        bad["deny_probes"].append("/v1/digital/purchases/01234567-89ab-cdef-0123-456789abcdef")
         with self.assertRaises(ValueError):
             policy("productId=acceptance", raw=bad)
         bad = copy.deepcopy(BILLING)
@@ -204,6 +221,8 @@ http {{
 
     def test_forward_exact_public_contract(self):
         for method, path in self.policy["routes"]:
+            if (method, path) == ingress.PURCHASE_ROUTE:
+                path = "/v1/digital/purchases/01234567-89ab-cdef-0123-456789abcdef"
             with self.subTest(method=method, path=path):
                 body = b'{"a":"original body"}' if method == "POST" else None
                 status, marker, payload = self.request(method, path + "?ref=x%2Fy", body=body,
@@ -234,7 +253,17 @@ http {{
             ("GET", "/v1/privacy/../products"), ("GET", "/v1/products%2f"),
             ("GET", "/v1/products;anything"),
             ("POST", "/v1/products"), ("GET", "/v1/checkout"), ("HEAD", "/health"),
-            ("OPTIONS", "/v1/checkout"), ("DELETE", "/v1/products")
+            ("OPTIONS", "/v1/checkout"), ("DELETE", "/v1/products"),
+            ("GET", "/v1/digital/fulfillment/birdy"),
+            ("POST", "/v1/digital/fulfillment/birdy/01234567-89ab-cdef-0123-456789abcdef/ack"),
+            ("POST", "/v1/digital/stripe/checkout/01234567-89ab-cdef-0123-456789abcdef"),
+            ("GET", "/v1/digital/purchases/not-a-guid"),
+            ("GET", "/v1/digital/purchases/01234567-89ab-cdef-0123-456789abcdeg"),
+            ("GET", "/v1/digital/purchases/01234567-89ab-cdef-0123-456789abcdef/extra"),
+            ("POST", "/v1/digital/purchases/01234567-89ab-cdef-0123-456789abcdef"),
+            ("GET", "/v1/digital/purchases/%301234567-89ab-cdef-0123-456789abcdef"),
+            ("GET", "/v1/digital/purchases/01234567-89AB-cdef-0123-456789abcdef"),
+            ("GET", "/v1/webhooks/google-play")
         ]
         for method, path in denied:
             with self.subTest(method=method, path=path):
