@@ -33,10 +33,21 @@ rehearsal before migration. APT is not changed.
 | GET | /v1/subscriptions |
 | GET | /v1/entitlements/{productId} |
 | POST | /v1/webhooks/stripe |
+| GET | /v1/digital/catalog |
+| POST | /v1/digital/intents |
+| GET | /v1/digital/purchases |
+| GET | /v1/digital/purchases/{purchaseGuid} |
+| POST | /v1/digital/play/verify |
+| POST | /v1/webhooks/google-play |
 
 No implicit HEAD/OPTIONS, wildcard, regex from the operator, prefix, or catch-all
-route is permitted. Parameters are explicitly expanded into concrete canonical
-segments, not a match-any regex. Review every product ID before adding it.
+route is permitted. Parameters are explicitly expanded into concrete canonical segments, except
+for the single reviewed Billing customer purchase lookup. Its fixed renderer
+accepts one canonical lowercase GUID segment only; no operator-supplied regex.
+Review every product ID before adding it. Digital fulfillment and privacy
+remain private; the Google Play webhook still requires authenticated Pub/Sub
+and provider verification, and customer routes still enforce token and
+ownership checks.
 Unknown products, paths, methods, case variants, extra slashes, encodings,
 dot segments and direct privacy participant endpoints are denied. A future
 route is private until explicitly reviewed and allowed. Do not repurpose

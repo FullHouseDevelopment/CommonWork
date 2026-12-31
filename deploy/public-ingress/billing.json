@@ -6,19 +6,67 @@
   "upstream_port": 8083,
   "health_path": "/health",
   "routes": [
-    {"method": "GET", "path": "/health"},
-    {"method": "GET", "path": "/v1/products"},
-    {"method": "POST", "path": "/v1/checkout"},
-    {"method": "POST", "path": "/v1/portal"},
-    {"method": "GET", "path": "/v1/subscriptions"},
-    {"method": "GET", "path": "/v1/entitlements/{productId}"},
-    {"method": "POST", "path": "/v1/webhooks/stripe"}
+    {
+      "method": "GET",
+      "path": "/health"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/products"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/checkout"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/portal"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/subscriptions"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/entitlements/{productId}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/webhooks/stripe"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/digital/catalog"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/digital/intents"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/digital/purchases"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/digital/purchases/{purchaseGuid}"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/digital/play/verify"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/webhooks/google-play"
+    }
   ],
   "deny_probes": [
     "/v1/privacy",
     "/v1/privacy/",
     "/v1/privacy/capabilities",
     "/v1/privacy/operations",
-    "/v1/entitlements/unapproved-product-test"
+    "/v1/entitlements/unapproved-product-test",
+    "/v1/digital/fulfillment/birdy",
+    "/v1/digital/purchases/not-a-guid",
+    "/v1/digital/stripe/checkout"
   ]
 }
