@@ -112,8 +112,11 @@ public static class ComposePolicy
                     File.Exists(credential) && !File.GetAttributes(credential).HasFlag(FileAttributes.ReparsePoint));
                 var bind = mount.GetProperty("bind");
                 Only(bind, "create_host_path", "propagation");
-                Require(bind.TryGetProperty("create_host_path", out var createHostPath) &&
-                    createHostPath.ValueKind == JsonValueKind.False &&
+                // Compose 2.40.3 omits false from its normalized JSON ("bind": {}).
+                // The receiver emits explicit create_host_path: false in long syntax;
+                // an explicit true, null, or non-boolean still fails closed.
+                Require((!bind.TryGetProperty("create_host_path", out var createHostPath) ||
+                    createHostPath.ValueKind == JsonValueKind.False) &&
                     (!bind.TryGetProperty("propagation", out _) || Is(bind, "propagation", "rprivate")));
             }
             else Require(!service.TryGetProperty("volumes", out _));
