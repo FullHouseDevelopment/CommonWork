@@ -42,6 +42,18 @@ case "$1" in
             "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].source = "/etc/passwd"'
           elif [[ "$TEST_FAIL" == play-writable ]]; then
             "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].read_only = false'
+          elif [[ "$TEST_FAIL" == play-bind-empty ]]; then
+            "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].bind = {}' | tee "$TEST_ROOT/resolved.json"
+          elif [[ "$TEST_FAIL" == play-bind-explicit-false ]]; then
+            "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].bind = {"create_host_path":false}' | tee "$TEST_ROOT/resolved.json"
+          elif [[ "$TEST_FAIL" == play-bind-true ]]; then
+            "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].bind.create_host_path = true'
+          elif [[ "$TEST_FAIL" == play-bind-null ]]; then
+            "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].bind.create_host_path = null'
+          elif [[ "$TEST_FAIL" == play-bind-missing ]]; then
+            "$TEST_DOCKER" "$@" | jq 'del(.services.billing.volumes[0].bind)'
+          elif [[ "$TEST_FAIL" == play-bind-propagation ]]; then
+            "$TEST_DOCKER" "$@" | jq '.services.billing.volumes[0].bind.propagation = "shared"'
           else
             "$TEST_DOCKER" "$@" | tee "$TEST_ROOT/resolved.json"
           fi
@@ -170,7 +182,7 @@ YAML
   (cd "$assets" && sha256sum -- * > SHA256SUMS && openssl dgst -sha256 -sign "$fixture/keys/private.pem" -out SHA256SUMS.sig SHA256SUMS)
   tar -cf "$fixture/$service.tar" -C "$assets" SHA256SUMS SHA256SUMS.sig images.json release-identity.txt "$repo-$tag-deployment.tar.gz" "$repo-$tag-images.tar.gz"
   scenarios=(pre policy post success)
-  if [[ "$service" == auth ]]; then scenarios+=(realm-denied realm-wrong realm-approved); else scenarios+=(boundary boundary-unmarked play-success play-missing play-symlink play-bad-mode play-wrong-source play-writable); fi
+  if [[ "$service" == auth ]]; then scenarios+=(realm-denied realm-wrong realm-approved); else scenarios+=(boundary boundary-unmarked play-success play-bind-empty play-bind-explicit-false play-missing play-symlink play-bad-mode play-wrong-source play-writable play-bind-true play-bind-null play-bind-missing play-bind-propagation); fi
   for scenario in "${scenarios[@]}"; do
     root="$fixture/$service-$scenario"
     mkdir -m 700 "$root"
@@ -227,7 +239,7 @@ YAML
         test "$(readlink -f "$root/current")" = "$candidate"
         test ! -e "$root/RECOVERY_REQUIRED"
         test "$(find "$root/backups" -name "*.dump" | wc -l)" -eq 1 ;;
-      pre|policy|boundary|boundary-unmarked|play-missing|play-symlink|play-bad-mode|play-wrong-source|play-writable)
+      pre|policy|boundary|boundary-unmarked|play-missing|play-symlink|play-bad-mode|play-wrong-source|play-writable|play-bind-true|play-bind-null|play-bind-missing|play-bind-propagation)
         if run_receiver; then echo 'Preflight failure accepted' >&2; exit 1; fi
         test ! -e "$candidate"
         test ! -e "$root/RECOVERY_REQUIRED"
@@ -250,13 +262,18 @@ YAML
         grep -q 'pg_dump' "$trace"
         grep -q 'stop' "$trace"
         if run_receiver; then echo 'Recovery marker ignored' >&2; exit 1; fi ;;
-      success|play-success)
+      success|play-success|play-bind-empty|play-bind-explicit-false)
         run_receiver
-        if [[ "$scenario" == play-success ]]; then
+        if [[ "$scenario" == play-* ]]; then
+          # Actual receiver YAML must always disable host path creation.
+          grep -Fxq '          create_host_path: false' "$candidate/deploy.override.yml"
+          # Some Compose releases serialize the false value as an empty bind object.
           jq -e --arg source "$root/play-service-account.json" '
             .services.billing.volumes | length == 1 and
             .[0].source == $source and .[0].target == "/run/secrets/google-play.json" and
-            .[0].read_only == true and .[0].bind.create_host_path == false
+            .[0].read_only == true and
+            (.[0].bind | type == "object" and
+                (if has("create_host_path") then .create_host_path == false else true end))
           ' "$root/resolved.json" >/dev/null
         fi
         test "$(readlink -f "$root/current")" = "$candidate"
