@@ -49,7 +49,7 @@ cleanup() {
 trap cleanup EXIT
 mkdir "$fixture/tools" "$fixture/bin" "$fixture/assets"
 cp -a "$shared/tools/Deployment/bin/Release/net10.0/." "$fixture/tools/"
-cp "$shared/deploy/receive.sh" "$fixture/tools/"
+cp "$shared/deploy/"{receive,check-public-boundary}.sh "$fixture/tools/"
 cp "$out/SHA256SUMS" "$out/release-identity.txt" "$out/images.json" \
   "$out/$repo-$tag-deployment.tar.gz" "$out/$repo-$tag-images.tar.gz" "$fixture/assets/"
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$fixture/private.pem" 2>/dev/null
@@ -86,12 +86,18 @@ for attempt in {1..40}; do
 done
 docker exec "$db" pg_isready -h 127.0.0.1 -U "$user" -d "$database" >/dev/null
 # The production receiver validates the canonical public URL; in rehearsal
-# only that exact request is redirected, preserving its real response check.
+# only the exact health request is redirected, preserving its real response
+# check. Model the three known Billing ingress denials explicitly, since this
+# disposable database/image rehearsal does not install a public ingress. The
+# separate real Nginx integration tests exercise the actual ingress policy.
 cat > "$fixture/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 url="${!#}"
 case "$url" in
+  "$REHEARSAL_ORIGIN/v1/privacy/capabilities"|"$REHEARSAL_ORIGIN/v1/privacy/operations"|"$REHEARSAL_ORIGIN/fullhouse-unlisted-probe")
+    [[ "$REHEARSAL_MODE" == migrate && "$REHEARSAL_ORIGIN" == https://billing.full-house.dev ]]
+    printf 'HTTP/2 404\r\nx-fullhouse-public-ingress: v1-billing-%064d\r\n\r\n\n404\n' 0 ;;
   "$REHEARSAL_PUBLIC")
     if [[ "$REHEARSAL_MODE" == keycloak ]]; then
       exec "$REHEARSAL_CURL" -q --fail --silent --show-error --max-time 5 \
@@ -110,7 +116,7 @@ export REHEARSAL_MODE="$start_mode"
 origin="$(jq -er .publicUrl <<< "$profile")"
 export REHEARSAL_HOST="${origin#https://}"
 run_receiver() {
-  env PATH="$fixture/bin:$PATH" REHEARSAL_PUBLIC="$public" REHEARSAL_LOCAL="$local_url" REHEARSAL_CURL="$real_curl" \
+  env PATH="$fixture/bin:$PATH" REHEARSAL_PUBLIC="$public" REHEARSAL_ORIGIN="$origin" REHEARSAL_LOCAL="$local_url" REHEARSAL_CURL="$real_curl" \
     SSH_ORIGINAL_COMMAND="deploy $tag $sha $obj" bash -c 'source "$1"; receive "$2" "$3"' \
     _ "$fixture/tools/receive.sh" "$repo" "$root" < "$fixture/bundle.tar"
 }
