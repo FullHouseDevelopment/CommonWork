@@ -1,0 +1,23 @@
+# .NET build and test outputs
+[Bb]in/
+[Oo]bj/
+[Tt]est[Rr]esults/
+*.trx
+*.coverage
+*.coveragexml
+*.nupkg
+*.snupkg
+
+# Node tooling
+node_modules/
+.nyc_output/
+coverage/
+
+# IDE and local tooling
+.vs/
+*.user
+*.suo
+.DS_Store
+.autodev-run/
+.opencode/
+.serena/
